@@ -12,6 +12,7 @@ const NOTES = '.vibe-check/journey.md'
 const IGNORE = '.vibe-check/.gitignore'
 const PROJECT_FILES = ['README.md', 'readme.md', 'package.json', 'pyproject.toml', 'Cargo.toml', 'pubspec.yaml', 'index.html']
 const CHECK_EVERY = 4000
+const MAX_ANSWER = 8000
 const GIT_WARNING =
   'Your notes were not hidden from git until now. If you use git, run "git rm -r --cached .vibe-check" and commit. Older commits can still hold them.'
 
@@ -34,6 +35,7 @@ let row = ''
 // Claude can change folders during a session, so every path starts at the folder it was opened in.
 const at = (file: string) => `${cwd}/${file}`
 const readOr = async ($: Engine, file: string) => ((await $.fs.exists(at(file))) ? await $.fs.read(at(file)) : null)
+const plain = (path: string) => path.replaceAll('\\', '/').toLowerCase()
 const trustKey = () => `step:${cwd}`
 const offKey = () => `off:${cwd}`
 
@@ -43,15 +45,17 @@ const trust = ($: Engine, step: Step | null) => $.store.set(trustKey(), JSON.str
 async function refresh($: Engine, isForced = false) {
   const hasNotes = await $.fs.exists(at(NOTES))
   const version = hasNotes ? (await $.fs.stat(at(NOTES))).mtimeMs : 0
-  // A step waiting to be recognised is looked at again: the terminal that wrote it may record that a moment later.
-  if (!isForced && version === seen && (await read($, view)).kind !== 'unknown') return
+  // Looked at again even when the notes did not change: a step waiting to be recognised, because the terminal that
+  // wrote it may record that a moment later, and an empty folder, because an app may appear in it.
+  if (!isForced && version === seen && !['unknown', 'off'].includes((await read($, view)).kind)) return
   seen = version
   let next: View
   if (hasNotes) {
     const step = openStep(await $.fs.read(at(NOTES)))
-    // Notes can arrive with a downloaded project, so a step this add-on did not write is not shown as ours.
-    if (step === null) next = { kind: 'between' }
-    else next = { kind: (await $.store.get(trustKey())) === JSON.stringify(step) ? 'step' : 'unknown', step }
+    const trusted = await $.store.get(trustKey())
+    // Notes can arrive with a downloaded project, so nothing from notes that were not written here is shown or used as ours.
+    if (step === null) next = trusted ? { kind: 'between' } : { kind: 'unknown', step }
+    else next = { kind: trusted === JSON.stringify(step) ? 'step' : 'unknown', step }
   } else if (await $.store.get(offKey())) {
     next = { kind: 'off' }
   } else {
@@ -65,7 +69,8 @@ async function refresh($: Engine, isForced = false) {
 async function projectFacts($: Engine) {
   const parts: string[] = []
   for (const file of PROJECT_FILES) {
-    const text = await readOr($, file)
+    // A file that cannot be read, or a huge one, must not stop the person from getting a step.
+    const text = await $.fs.read(at(file), { length: 20_000 }).catch(() => '')
     if (text && !parts.some(part => part.includes(text.slice(0, 200)))) parts.push(`--- ${file}\n${text.slice(0, 5000)}`)
   }
   return parts.join('\n\n').slice(0, 12000)
@@ -80,30 +85,35 @@ async function hideFromGit($: Engine, hadNotes: boolean) {
 
 /** What people said is kept at once, even when a question comes before the next step. */
 async function saveSaid($: Engine, said: Said, today: string) {
+  let warning = ''
   for (let attempt = 0; attempt < 3 && said.length > 0 && (await $.fs.exists(at(NOTES))); attempt += 1) {
     const { version } = await $.fs.stat(at(NOTES))
     const text = addSaid(await $.fs.read(at(NOTES)), said, today)
-    await hideFromGit($, true)
-    if (version === undefined) return await $.fs.write(at(NOTES), text)
-    if ((await $.fs.write(at(NOTES), text, { ifVersion: version })).isSet) return
+    warning ||= await hideFromGit($, true)
+    if (version === undefined) await $.fs.write(at(NOTES), text)
+    else if (!(await $.fs.write(at(NOTES), text, { ifVersion: version })).isSet) continue
+    break
   }
+  return warning
 }
 
 /** Writes only if nobody else changed the notes meanwhile. Answers false when another terminal got there first. */
 async function save($: Engine, change: Change, started: Step | null, today: string) {
+  let warning = ''
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const hasNotes = await $.fs.exists(at(NOTES))
     const version = hasNotes ? (await $.fs.stat(at(NOTES))).version : 0
     const current = hasNotes ? await $.fs.read(at(NOTES)) : null
-    if (!sameStep(current === null ? null : openStep(current), started)) return { isSaved: false, warning: '' }
-    const warning = await hideFromGit($, hasNotes)
+    if (!sameStep(current === null ? null : openStep(current), started)) return { isSaved: false, warning }
+    warning ||= await hideFromGit($, hasNotes)
     const text = applyChange(current, change, today)
     if (version === undefined) await $.fs.write(at(NOTES), text)
     else if (!(await $.fs.write(at(NOTES), text, { ifVersion: version })).isSet) continue
-    await trust($, openStep(text))
+    // The notes are saved by now. If this fails, the row only asks whether the step is theirs.
+    await trust($, openStep(text)).catch(() => undefined)
     return { isSaved: true, warning }
   }
-  return { isSaved: false, warning: '' }
+  return { isSaved: false, warning }
 }
 
 const fail = ($: Engine, reason: string) => update($, phase, (): Phase => ({ kind: 'failed', reason }))
@@ -117,6 +127,7 @@ async function ask($: Engine) {
     const system = rules(await $.fs.read(`${$.plugin.root}/skills/next/SKILL.md`))
     const project = await projectFacts($)
     // When another terminal saved first, the same answer is worked out again on top of the newer notes, so neither is lost.
+    let warning = ''
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const notes = await readOr($, NOTES)
       const result = await $.model.complete({
@@ -130,20 +141,21 @@ async function ask($: Engine) {
       const reply = result.isAnswered ? parseReply(result.text) : null
       if (!reply) return await fail($, 'No answer this time. Your notes are unchanged.')
       if ('question' in reply) {
-        await saveSaid($, reply.said, today)
-        await update($, note, () => reply.say)
+        warning ||= await saveSaid($, reply.said, today)
+        await update($, note, () => [reply.say, warning].filter(Boolean).join('\n\n'))
         await update($, phase, (): Phase => ({ kind: 'asking', question: reply.question }))
         return
       }
-      const { isSaved, warning } = await save($, reply.change, notes === null ? null : openStep(notes), today)
-      if (!isSaved) continue
+      const saved = await save($, reply.change, notes === null ? null : openStep(notes), today)
+      warning ||= saved.warning
+      if (!saved.isSaved) continue
       await update($, talk, () => [])
       await refresh($, true)
       await update($, note, () => [reply.say, warning].filter(Boolean).join('\n\n'))
       await update($, phase, (): Phase => ({ kind: 'idle' }))
       return
     }
-    await fail($, 'Another terminal is changing your notes. Your answer is kept here.')
+    await fail($, ['Another terminal is changing your notes. Your answer is kept here.', warning].filter(Boolean).join('\n\n'))
   } catch {
     await fail($, 'Something went wrong. Your answer is kept here.')
   }
@@ -156,7 +168,8 @@ function think($: Engine) {
 
 async function answer($: Engine, question: string, text: string) {
   if (!text.trim() || (await read($, phase)).kind === 'thinking') return
-  await update($, talk, list => [...(list ?? []), { question, answer: text.trim().slice(0, 4000) }].slice(-6))
+  if (text.trim().length > MAX_ANSWER) $.ui.toast('That was long, so only the first part was used.')
+  await update($, talk, list => [...(list ?? []), { question, answer: text.trim().slice(0, MAX_ANSWER) }].slice(-6))
   think($)
 }
 
@@ -198,14 +211,18 @@ export const register: Register = on => {
     return { text: 'Your step is open above the prompt.' }
   })
 
-  // The /next skill writes the notes from the chat; what this session wrote itself is trusted.
+  // The /next skill writes the notes from the chat; a step this session wrote itself is trusted.
   on('tool.call', async ($, e, next) => {
+    if (e.tool !== 'Write' && e.tool !== 'Edit') return next(e)
+    const path = plain(String(e.file_path))
+    if (path !== NOTES && path !== plain(at(NOTES))) return next(e)
+    const before = await readOr($, NOTES)
     const result = await next(e)
-    const path = 'file_path' in e ? String(e.file_path).replaceAll('\\', '/') : ''
-    if ((e.tool === 'Write' || e.tool === 'Edit') && path.endsWith(`/${NOTES}`) && (await $.fs.exists(at(NOTES)))) {
-      await trust($, openStep(await $.fs.read(at(NOTES))))
-      await refresh($, true)
-    }
+    const after = await readOr($, NOTES)
+    // Only a step that this very change wrote is ours: editing another line does not vouch for the step beside it.
+    const isWritten = !result.deny && !result.isError && after !== null
+    if (isWritten && (before === null || !sameStep(openStep(before), openStep(after)))) await trust($, openStep(after))
+    await refresh($, true)
     return result
   })
 
@@ -255,14 +272,10 @@ export const register: Register = on => {
     if (state.kind === 'thinking') {
       return <Box width={width} gap="sm"><Text color="claude" bold>Vibe Check</Text><Text dimColor>finding your next step… you can keep coding</Text>{shut}</Box>
     }
-    if (state.kind === 'failed') {
-      return (
-        <Box flexDirection="column" width={width}>
-          <Text>{state.reason}</Text>
-          <Box gap="sm"><Button key="retry" label="Try again" variant="primary" onPress={() => think($)} />{shut}{hint}</Box>
-        </Box>
-      )
-    }
+    // Shown above the current step, which stays usable without a connection.
+    const trouble = state.kind === 'failed' ? (
+      <Box gap="sm"><Text color="warning">{state.reason}</Text><Button key="retry" label="Try again" onPress={() => think($)} /></Box>
+    ) : null
     if (state.kind === 'asking') {
       return (
         <Box flexDirection="column" width={width}>
@@ -276,12 +289,14 @@ export const register: Register = on => {
     if (now.kind === 'unknown') {
       return (
         <Box flexDirection="column" width={width}>
-          <Text>I did not write the step saved in this project, or it was changed since. It says:</Text>
-          <Text dimColor>{cut(now.step.text, 300)}</Text>
-          <Text>Is that yours? If you do not recognise it, do not do it.</Text>
+          <Text>These notes were not written here, or were changed since. All of them: .vibe-check/journey.md</Text>
+          {now.step && <Text dimColor>{`Step: ${now.step.text}`}</Text>}
+          {now.step?.message && <Text dimColor>{`Message: ${now.step.message}`}</Text>}
+          {now.step?.done && <Text dimColor>{`Done when: ${now.step.done}`}</Text>}
+          <Text>Are they yours? If you do not recognise them, do not follow them.</Text>
           <Box gap="sm">
             <Button key="ignore" label="No, ignore it" variant="primary" onPress={async () => { await update($, isHidden, () => true); await close($) }} />
-            <Button key="mine" label="Yes, it's mine" onPress={async () => { await trust($, now.step); await refresh($, true); await focusReply($) }} />
+            <Button key="mine" label="Yes, they're mine" onPress={async () => { await trust($, now.step); await refresh($, true); await focusReply($) }} />
             {hint}
           </Box>
         </Box>
@@ -290,6 +305,7 @@ export const register: Register = on => {
     if (now.kind !== 'step') {
       return (
         <Box flexDirection="column" width={width}>
+          {trouble}
           <Text>You built something. Get the one next thing to do to get your first user.</Text>
           <Text dimColor>Claude reads your README, package file and index.html. Notes stay in .vibe-check/ and git is told to ignore them.</Text>
           <Box gap="sm">
@@ -307,6 +323,7 @@ export const register: Register = on => {
     const isRoomy = !isTerminal || e.props.maxRows >= 14
     return (
       <Box flexDirection="column" width={width}>
+        {trouble}
         {intro}
         <Text><Text color="claude" bold>{'Today  '}</Text>{step.text}</Text>
         {step.message && (

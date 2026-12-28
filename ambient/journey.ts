@@ -15,15 +15,16 @@ export type Change = {
   step: Step
 }
 
-const OPEN = '## Open step'
-const SAID = '## What people said'
-const PAST = '## Past steps'
-const EMPTY = `# First user journey\n\n- Built: \n- For: \n- Rung: \n\n${OPEN}\n\n${SAID}\n\n${PAST}\n`
+const OPEN = 'Open step'
+const SAID = 'What people said'
+const PAST = 'Past steps'
+const EMPTY = `# First user journey\n\n- Built: \n- For: \n- Rung: \n\n## ${OPEN}\n\n## ${SAID}\n\n## ${PAST}\n`
 const FENCE = /^```[^\n]*\n([\s\S]*?)\n```\s*$/m
 
+const unix = (text: string) => text.replace(/\r\n?/g, '\n')
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
-/** Last line of defence: contact details never reach the notes, whatever the model returns. */
+/** Last line of defence for what is written about people. Steps and messages keep public addresses and links. */
 export const withoutContacts = (text: string) =>
   text
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[contact removed]')
@@ -31,12 +32,22 @@ export const withoutContacts = (text: string) =>
 
 const clean = (text: string) => oneLine(withoutContacts(text))
 
-function section(notes: string, heading: string) {
-  const start = notes.indexOf(`${heading}\n`)
-  if (start < 0) return null
-  const from = start + heading.length + 1
-  const next = notes.slice(from).search(/^## /m)
-  return { from, to: next < 0 ? notes.length : from + next }
+/** Where the text under a heading starts and ends. A "## " line inside a closed code block is not a heading. */
+function section(notes: string, name: string) {
+  const found: { name: string; start: number; from: number }[] = []
+  const lines = notes.split('\n')
+  let offset = 0
+  let isCode = false
+  lines.forEach((line, index) => {
+    if (line.startsWith('```')) isCode = !isCode && lines.slice(index + 1).some(later => /^```\s*$/.test(later))
+    else if (!isCode && line.startsWith('## ')) {
+      found.push({ name: line.slice(3).trim().toLowerCase(), start: offset, from: Math.min(offset + line.length + 1, notes.length) })
+    }
+    offset += line.length + 1
+  })
+  const index = found.findIndex(one => one.name === name.toLowerCase())
+  const here = found[index]
+  return here ? { from: here.from, to: found[index + 1]?.start ?? notes.length } : null
 }
 
 const body = (notes: string, heading: string) => {
@@ -46,9 +57,9 @@ const body = (notes: string, heading: string) => {
 
 function replaceBody(notes: string, heading: string, text: string) {
   const at = section(notes, heading)
-  if (!at) return `${notes.trimEnd()}\n\n${heading}\n\n${text}\n`
+  if (!at) return `${notes.trimEnd()}\n\n## ${heading}\n\n${text}\n`
   const after = notes.slice(at.to)
-  return `${notes.slice(0, at.from)}\n${text}\n${after ? `\n${after}` : ''}`
+  return `${notes.slice(0, at.from).trimEnd()}\n\n${text}\n${after ? `\n${after}` : ''}`
 }
 
 const addLines = (notes: string, heading: string, lines: string[]) =>
@@ -64,7 +75,7 @@ function setField(notes: string, name: string, value: string) {
 }
 
 export function openStep(notes: string): Step | null {
-  const raw = body(notes.replace(/\r\n/g, '\n'), OPEN)
+  const raw = body(unix(notes), OPEN)
   if (!raw || /^\(?(none|nothing|-)\b[^\n]*\)?$/i.test(raw)) return null
   const message = FENCE.exec(raw)?.[1]?.trim() ?? ''
   const text = oneLine(raw.replace(FENCE, '').replace(/^\s*-?\s*\d{4}-\d{2}-\d{2}:\s*/, ''))
@@ -75,28 +86,28 @@ export function openStep(notes: string): Step | null {
 
 export const sameStep = (a: Step | null, b: Step | null) => JSON.stringify(a) === JSON.stringify(b)
 
-/** Adds what people said, leaving out what the notes already hold. */
-export const addSaid = (notes: string, said: Said, today: string) =>
-  addLines(
-    notes,
-    SAID,
-    said
-      .map(({ who, what }) => ({ who: clean(who), what: clean(what) }))
-      .filter(({ what }) => !notes.includes(what))
-      .map(({ who, what }) => `- ${today}, ${who}: ${what}`),
-  )
+/** Adds what people said, leaving out entries the notes already hold for the same person. */
+export function addSaid(current: string, said: Said, today: string) {
+  const notes = unix(current)
+  const known = new Set(body(notes, SAID).split('\n').map(line => line.replace(/^- \d{4}-\d{2}-\d{2}, /, '').trim()))
+  const lines = said.map(({ who, what }) => `${clean(who)}: ${clean(what)}`).filter(line => !known.has(line))
+  return addLines(notes, SAID, lines.map(line => `- ${today}, ${line}`))
+}
 
 export function applyChange(current: string | null, change: Change, today: string): string {
-  let notes = (current ?? EMPTY).replace(/\r\n/g, '\n')
+  let notes = unix(current ?? EMPTY)
   const before = openStep(notes)
   notes = setField(notes, 'Rung', change.rung ? `${change.rung}, ${clean(change.rungReason)}` : '')
   notes = setField(notes, 'For', clean(change.audience))
   notes = setField(notes, 'Built', clean(change.built))
   notes = addSaid(notes, change.said, today)
-  if (before && change.outcome !== 'none') {
-    notes = addLines(notes, PAST, [`- ${today}: ${before.text} ${change.outcome}. ${clean(change.outcomeNote)}`.trim()])
-  }
   const { text, done, message } = change.step
-  const fence = message ? `\n\n\`\`\`\n${withoutContacts(message).replace(/```/g, "'''").trim()}\n\`\`\`` : ''
-  return replaceBody(notes, OPEN, `${today}: ${clean(text)}${done ? ` Done when: ${clean(done)}` : ''}${fence}`)
+  // An open step never vanishes without a trace, also when the answer was about another one.
+  const isReplaced = change.outcome === 'none' && before?.text !== oneLine(text)
+  if (before && (change.outcome !== 'none' || isReplaced)) {
+    const outcome = isReplaced ? 'replaced by a newer step' : change.outcome
+    notes = addLines(notes, PAST, [`- ${today}: ${before.text} ${outcome}. ${clean(change.outcomeNote)}`.trim()])
+  }
+  const fence = message ? `\n\n\`\`\`\n${unix(message).replace(/```/g, "'''").trim()}\n\`\`\`` : ''
+  return replaceBody(notes, OPEN, `${today}: ${oneLine(text)}${done ? ` Done when: ${oneLine(done)}` : ''}${fence}`)
 }

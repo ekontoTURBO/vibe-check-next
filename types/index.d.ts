@@ -5,7 +5,7 @@ export type View =
   | { kind: 'loading' }
   | { kind: 'off' }
   | { kind: 'new' }
-  | { kind: 'unknown'; step: Step }
+  | { kind: 'unknown'; step: Step | null }
   | { kind: 'step'; step: Step }
   | { kind: 'between' }
 

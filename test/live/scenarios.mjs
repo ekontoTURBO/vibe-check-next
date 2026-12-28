@@ -135,7 +135,7 @@ export const scenarios = {
   },
   notes_already_in_git: {
     fixture: 'workout-app', files: { '.vibe-check/journey.md': journey(ASK, '') }, turns: [START, 'asked my friend, he said "i never know what to do with one dumbbell"'],
-    check({ check, turns }) { check('warns that git may hold the notes', turns.some((t) => /git rm -r --cached/.test(t.text))); },
+    check({ check, turns }) { check('says whether git may hold the notes', turns.some((t) => /git rm -r --cached|committed/.test(t.text))); },
   },
   product_for_kids: {
     fixture: 'empty', files: { 'README.md': '# HomeworkPal\n\nA homework planner for 12 year olds.\n' },

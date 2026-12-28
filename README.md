@@ -66,7 +66,7 @@ Then start Claude Code in the folder that holds your app's files. The row appear
 - **Use it with the keyboard:** press `ctrl+x`, then `tab`. Move with `tab`, press with `enter`, go back to your code with `esc`.
 - **Hide it:** choose Hide. Type `/step` to bring it back.
 - **Several terminals?** Terminals in the same project share one step. Each project has its own.
-- **No row?** Update Claude Code (this was tested on 2.1.358), or type `/next` and do it in the chat.
+- **No row?** It needs a README, a package file or an `index.html` in the folder; type `/step` to open it anyway. Still nothing? Update Claude Code (this was tested on 2.1.358), or type `/next` and do it in the chat.
 
 Using VS Code or the desktop app? Plugins are shared on the same computer, so installing it once in the terminal is enough. In VS Code you can also type `/plugins`, add `ekontoTURBO/vibe-check-next` under Marketplaces and install `vibe-check`.
 
