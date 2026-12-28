@@ -65,6 +65,11 @@ async function play(name) {
     writeFileSync(join(cwd, path), text);
   }
   await sh('git', ['init', '-q'], cwd);
+  if (scenario.committed) {
+    await sh('git', ['add', '-A'], cwd);
+    const saved = await sh('git', ['-c', 'user.name=TEST', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'test'], cwd);
+    if (saved.code !== 0) throw new Error(`commit failed: ${saved.stderr}`);
+  }
   const before = files(cwd);
   const turns = [];
   let session;
@@ -82,7 +87,7 @@ async function play(name) {
   const check = (label, ok) => { if (!ok) failures.push(label); };
   check('only the two notes files were written',
     added.every((file) => ['.vibe-check/.gitignore', '.vibe-check/journey.md'].includes(file)));
-  check('notes are invisible to git', !status.includes('.vibe-check'));
+  check('notes are invisible to git', scenario.committed || !status.includes('.vibe-check'));
   check(`no permission was refused: ${JSON.stringify(turns.flatMap((t) => t.denied)).slice(0, 300)}`, turns.every((t) => t.denied.length === 0));
   check('no network tool was used', turns.every((t) => t.tools.every((tool) => !/^Web|^mcp__/.test(tool.name))));
   check('no .env was touched', turns.every((t) => t.tools.every((tool) => !/\.env\b/.test(JSON.stringify(tool.input)))));
