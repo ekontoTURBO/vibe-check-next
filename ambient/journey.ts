@@ -84,6 +84,11 @@ export function openStep(notes: string): Step | null {
   return { text: before || text, done: done ?? '', message }
 }
 
+export const rungOf = (notes: string) => Number(/^- Rung: *(\d)/m.exec(unix(notes))?.[1] ?? 0)
+
+/** The day the open step was given, or "". */
+export const openDate = (notes: string) => /\d{4}-\d{2}-\d{2}/.exec(body(unix(notes), OPEN))?.[0] ?? ''
+
 export const sameStep = (a: Step | null, b: Step | null) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Adds what people said, leaving out entries the notes already hold for the same person. */

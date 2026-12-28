@@ -15,7 +15,7 @@ The question this version answers: do people actually do the step?
 - Works in Claude Code first, then Codex, then Antigravity, from the same skill file.
 
 ## Non-goals
-Reminders, phone app, dashboard, accounts, streaks, sending messages, finding or scraping leads, quizzes.
+Reminders outside the coding agent, phone app, dashboard, accounts, streaks, sending messages, finding or scraping leads, quizzes.
 
 ## Anti-goals
 - A list of ideas or a marketing plan. One step, always.
@@ -56,6 +56,13 @@ the user saying so.
 `.vibe-check/.gitignore` containing `*` is written first, so git ignores the notes unless they were already tracked.
 People are described ("friend who trains at home"), never stored with full names, emails, phones or handles.
 Only what the user reported is written. Quotes stay in the user's words.
+
+## Glitch
+Small beside the prompt, large in the opened row, and floating above the prompt when he has something to say. He speaks
+only when it helps: a step is still open and Claude has been busy for 15 seconds, a step is from an earlier day, an
+answer arrived after the row was closed, or once ever to say hello. Limits are in `ambient/nudge.ts`: 30 minutes after a new
+step, 3 hours between reminders, 4 per step. No guilt and no streaks; from the third time he offers a smaller step. He
+never takes the keyboard. Terminals agree through a versioned stored value, so only one of them shows a reminder.
 
 ## Several terminals
 `journey.md` is the only shared state. Every terminal checks it every 4 seconds. A save goes through only if the file is

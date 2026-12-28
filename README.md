@@ -65,6 +65,7 @@ Then start Claude Code in the folder that holds your app's files. The row appear
 
 - **Use it with the keyboard:** press `ctrl+x`, then `tab`. Move with `tab`, press with `enter`, go back to your code with `esc`.
 - **Hide it:** choose Hide. Type `/step` to bring it back.
+- **Glitch, the little robot,** lives next to where you type. He pops up for 30 seconds when a step is still open and Claude is busy, or when you come back the next day. At most once every 3 hours per project, and after 4 times for one step he leaves you alone. To stop him, open the row and choose "Pop-ups: on". He needs the full-screen view and a window at least 100 columns wide; in a smaller one the row speaks for him.
 - **Several terminals?** Terminals in the same project share one step. Each project has its own.
 - **No row?** It needs a README, a package file or an `index.html` in the folder; type `/step` to open it anyway. Still nothing? Update Claude Code (this was tested on 2.1.358), or type `/next` and do it in the chat.
 
@@ -104,6 +105,8 @@ In all three you can also just ask: "how do I get my first user?"
 ## Your notes and your privacy
 
 Your notes are one readable file, `.vibe-check/journey.md`, in your project. You can edit or delete it whenever you like. The folder tells git to ignore it, which keeps what people told you out of your repo. If you zip or upload your whole project some other way, leave `.vibe-check` out. Your agent is told not to write down surnames, emails, phone numbers and usernames.
+
+Which steps are yours, when Glitch last spoke and whether pop-ups are off are remembered by Claude Code on your computer, outside the project.
 
 We collect nothing. There is no server and no tracking. There are two parts, both short enough to read:
 

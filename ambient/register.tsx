@@ -3,10 +3,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Phase, Step, View } from '../types'
+import type { Mood, Phase, Pop, Step, View } from '../types'
 import { parseReply, request, rules, SCHEMA } from './coach'
-import { addSaid, applyChange, openStep, sameStep } from './journey'
+import { bigGlitch, drawPixels, smallGlitch } from './glitch'
+import { addSaid, applyChange, openDate, openStep, rungOf, sameStep } from './journey'
 import type { Change, Said } from './journey'
+import { asNudged, BUSY_FOR, nudge, SHOW_FOR } from './nudge'
+import type { Moment } from './nudge'
 
 const NOTES = '.vibe-check/journey.md'
 const IGNORE = '.vibe-check/.gitignore'
@@ -16,14 +19,23 @@ const MAX_ANSWER = 8000
 const GIT_WARNING =
   'Your notes were not hidden from git until now. If you use git, run "git rm -r --cached .vibe-check" and commit. Older commits can still hold them.'
 
-const view = atom({ plugin: 'vibe-check', key: 'view' } as const, { kind: 'loading' }, { shape: 'view-1' })
+const view = atom({ plugin: 'vibe-check', key: 'view' } as const, { kind: 'loading' }, { shape: 'view-2' })
 const phase = atom({ plugin: 'vibe-check', key: 'phase' } as const, { kind: 'idle' }, { shape: 'phase-1' })
 const talk = atom({ plugin: 'vibe-check', key: 'talk' } as const, [], { shape: 'talk-1' })
 const note = atom({ plugin: 'vibe-check', key: 'note' } as const, '', { shape: 'note-1' })
+const mood = atom({ plugin: 'vibe-check', key: 'mood' } as const, 'idle', { shape: 'mood-1' })
+const pop = atom({ plugin: 'vibe-check', key: 'pop' } as const, null, { shape: 'pop-1' })
+const isMuted = atom({ plugin: 'vibe-check', key: 'isMuted' } as const, false, { shape: 'muted-1' })
 const isOpen = atom({ plugin: 'vibe-check', key: 'isOpen' } as const, false, { shape: 'open-1' })
 const isHidden = atom({ plugin: 'vibe-check', key: 'isHidden' } as const, false, { shape: 'hidden-1' })
 
 type Engine = EngineInterface
+
+/** Width of small Glitch, in columns. */
+const SMALL = 8
+/** Glitch and his bubble cover part of the chat for a moment, so they need a big window. Claude Code lends them 8 rows and 40 columns. */
+const hasBubble = (window?: { columns: number; rows: number; isFullscreen?: boolean }) =>
+  Boolean(window?.isFullscreen && window.columns >= 100 && window.rows >= 36)
 
 export const cut = (text: string, room: number) => (text.length <= room ? text : `${text.slice(0, Math.max(1, room - 1)).trimEnd()}…`)
 
@@ -32,12 +44,21 @@ export const cut = (text: string, room: number) => (text.length <= room ? text :
 let cwd = ''
 let seen: number | undefined
 let row = ''
+let busySince = 0
 // Claude can change folders during a session, so every path starts at the folder it was opened in.
 const at = (file: string) => `${cwd}/${file}`
 const readOr = async ($: Engine, file: string) => ((await $.fs.exists(at(file))) ? await $.fs.read(at(file)) : null)
 const plain = (path: string) => path.replaceAll('\\', '/').toLowerCase()
 const trustKey = () => `step:${cwd}`
 const offKey = () => `off:${cwd}`
+const nudgeKey = () => `nudge:${cwd}`
+const MUTE = 'isMuted'
+const MET = 'hasMetGlitch'
+
+const dayOf = (time: number) => {
+  const now = new Date(time)
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
 
 const trust = ($: Engine, step: Step | null) => $.store.set(trustKey(), JSON.stringify(step))
 
@@ -51,19 +72,57 @@ async function refresh($: Engine, isForced = false) {
   seen = version
   let next: View
   if (hasNotes) {
-    const step = openStep(await $.fs.read(at(NOTES)))
+    const text = await $.fs.read(at(NOTES))
+    const step = openStep(text)
     const trusted = await $.store.get(trustKey())
     // Notes can arrive with a downloaded project, so nothing from notes that were not written here is shown or used as ours.
     if (step === null) next = trusted ? { kind: 'between' } : { kind: 'unknown', step }
-    else next = { kind: trusted === JSON.stringify(step) ? 'step' : 'unknown', step }
+    else if (trusted === JSON.stringify(step)) next = { kind: 'step', step, date: openDate(text), savedAt: version }
+    else next = { kind: 'unknown', step }
   } else if (await $.store.get(offKey())) {
     next = { kind: 'off' }
   } else {
     const found = await Promise.all(PROJECT_FILES.map(file => $.fs.exists(at(file))))
     next = { kind: found.some(Boolean) ? 'new' : 'off' }
   }
-  if (JSON.stringify(next) !== JSON.stringify(await read($, view))) await update($, note, () => '')
+  const shown = await read($, view)
+  const stepOf = (one: View) => ('step' in one ? one.step : null)
+  if (next.kind !== shown.kind || !sameStep(stepOf(next), stepOf(shown))) await update($, note, () => '')
   await update($, view, () => next)
+}
+
+async function popUp($: Engine, face: Mood, text: string) {
+  if ((await read($, isOpen)) || (await read($, isHidden)) || (await $.store.get(MUTE))) return
+  const until = (await $.clock.now()) + SHOW_FOR
+  await update($, pop, (): Pop => ({ mood: face, text, until }))
+}
+
+/** One reminder at a time for the whole project: the terminal that records it first is the one that shows it. */
+async function remind($: Engine, moment: Moment) {
+  const now = await read($, view)
+  if (now.kind !== 'step' || (await read($, isOpen)) || (await read($, isHidden)) || (await $.store.get(MUTE))) return
+  const time = await $.clock.now()
+  const { value, version } = await $.store.get(nudgeKey(), { isVersioned: true })
+  const due = nudge({
+    now: time, today: dayOf(time), moment, step: now.step.text, date: now.date, savedAt: now.savedAt, last: asNudged(value),
+  })
+  if (due && (await $.store.set(nudgeKey(), due.next, { ifVersion: version })).isSet) await popUp($, 'idle', due.text)
+}
+
+/** Said once on each computer, the first time there is an app to help with. */
+async function hello($: Engine) {
+  if ((await read($, view)).kind !== 'new') return
+  const { value, version } = await $.store.get(MET, { isVersioned: true })
+  if (value || !(await $.store.set(MET, true, { ifVersion: version })).isSet) return
+  await popUp($, 'happy', "Hi, I'm Glitch! Built something? I'll help you find your first user.")
+}
+
+async function tick($: Engine) {
+  await refresh($)
+  const time = await $.clock.now()
+  const shown = await read($, pop)
+  if (shown && time >= shown.until) await update($, pop, () => null)
+  if (busySince && time - busySince >= BUSY_FOR) await remind($, 'working')
 }
 
 async function projectFacts($: Engine) {
@@ -122,8 +181,7 @@ async function ask($: Engine) {
   if ((await read($, phase)).kind === 'thinking') return
   await update($, phase, (): Phase => ({ kind: 'thinking' }))
   try {
-    const now = new Date(await $.clock.now())
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const today = dayOf(await $.clock.now())
     const system = rules(await $.fs.read(`${$.plugin.root}/skills/next/SKILL.md`))
     const project = await projectFacts($)
     // When another terminal saved first, the same answer is worked out again on top of the newer notes, so neither is lost.
@@ -144,6 +202,7 @@ async function ask($: Engine) {
         warning ||= await saveSaid($, reply.said, today)
         await update($, note, () => [reply.say, warning].filter(Boolean).join('\n\n'))
         await update($, phase, (): Phase => ({ kind: 'asking', question: reply.question }))
+        await popUp($, 'idle', 'I have one question for you.')
         return
       }
       const saved = await save($, reply.change, notes === null ? null : openStep(notes), today)
@@ -153,6 +212,10 @@ async function ask($: Engine) {
       await refresh($, true)
       await update($, note, () => [reply.say, warning].filter(Boolean).join('\n\n'))
       await update($, phase, (): Phase => ({ kind: 'idle' }))
+      const isFirstUser = reply.change.rung >= 4 && notes !== null && rungOf(notes) < 4
+      const face: Mood = isFirstUser ? 'win' : reply.change.outcome === 'done' ? 'happy' : 'idle'
+      await update($, mood, () => face)
+      await popUp($, face, isFirstUser ? 'You have a first user! Your next step is ready.' : 'Your next step is ready.')
       return
     }
     await fail($, ['Another terminal is changing your notes. Your answer is kept here.', warning].filter(Boolean).join('\n\n'))
@@ -178,16 +241,19 @@ const focusReply = ($: Engine) => $.ui.focus({ requestId: row, key: 'reply' })
 
 async function open($: Engine) {
   await update($, isOpen, () => true)
+  await update($, pop, () => null)
   await focusReply($)
 }
 
 async function close($: Engine) {
   await update($, isOpen, () => false)
   await update($, note, () => '')
+  await update($, mood, () => 'idle')
 }
 
 async function start($: Engine) {
   await update($, isOpen, () => true)
+  await update($, pop, () => null)
   think($)
 }
 
@@ -199,8 +265,18 @@ export const register: Register = on => {
       // A reload in the middle of a request must not leave the row waiting forever.
       await update($, phase, (now): Phase => (now.kind === 'thinking' ? { kind: 'idle' } : now))
       await refresh($, true)
-      $.clock.every(CHECK_EVERY, () => refresh($))
+      const muted = Boolean(await $.store.get(MUTE))
+      await update($, isMuted, () => muted)
+      $.clock.every(CHECK_EVERY, () => tick($))
+      // Glitch is a nicety: if he trips, the step still has to show.
+      await hello($).then(() => remind($, 'start')).catch(() => undefined)
     }
+    return next(e)
+  })
+
+  on('session.state', async ($, e, next) => {
+    if (e.status !== 'busy') busySince = 0
+    else if (!busySince) busySince = await $.clock.now()
     return next(e)
   })
 
@@ -208,6 +284,7 @@ export const register: Register = on => {
     await refresh($, true)
     await update($, isHidden, () => false)
     await update($, isOpen, () => true)
+    await update($, pop, () => null)
     return { text: 'Your step is open above the prompt.' }
   })
 
@@ -226,22 +303,48 @@ export const register: Register = on => {
     return result
   })
 
+  // Glitch himself: small beside the prompt, and standing on it when he has something to say.
+  on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
+    const now = await read($, view)
+    const state = await read($, phase)
+    const popped = await read($, pop)
+    const isAway = now.kind === 'loading' || now.kind === 'off' || (await read($, isHidden)) || (await read($, isOpen))
+    if (isAway || e.props.maxColumns < SMALL || (e.viewport?.columns ?? 0) < 80) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    if (!popped || !hasBubble(e.viewport) || e.props.floatRows < 8) return drawPixels({ Box, Text }, smallGlitch(state.kind === 'thinking' ? 'load' : 'idle'))
+    return (
+      <Box width={SMALL} height={3}>
+        <Box position="absolute" anchor="above" right={0} alignItems="center">
+          <Box borderStyle="round" borderColor="#ff77b8" paddingX={1} width={Math.min(34, e.props.floatColumns - 16)}><Text>{popped.text}</Text></Box>
+          {drawPixels({ Box, Text }, bigGlitch(popped.mood))}
+        </Box>
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const now = await read($, view)
     const state = await read($, phase)
     const said = await read($, note)
     const hidden = await read($, isHidden)
     const opened = await read($, isOpen)
+    const face = await read($, mood)
+    const muted = await read($, isMuted)
+    const popped = await read($, pop)
     if (e.props.hasSurvey || hidden || now.kind === 'loading' || (now.kind === 'off' && !opened)) return next(e)
 
     row = e.requestId
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const isTerminal = e.surface === 'terminal'
-    const width = Math.min(e.props.bodyColumns, 90)
+    const hasGlitch = e.props.bodyColumns >= 96 && e.props.maxRows >= 12
+    const width = Math.min(e.props.bodyColumns - (hasGlitch ? 18 : 0), 90)
     const keys = isTerminal && e.props.isFocused === false ? 'ctrl+x tab' : ''
 
     if (!opened) {
-      const line = (label: string, text: string, button: string, press: () => Promise<unknown>) => {
+      // Where Glitch has no room for his speech bubble, the row says it for him.
+      const spoken = popped && !hasBubble(e.viewport) ? popped.text : ''
+      const line = (title: string, about: string, button: string, press: () => Promise<unknown>) => {
+        const [label, text] = spoken ? ['Glitch', spoken] : [title, about]
         const hint = e.props.bodyColumns >= 90 ? keys : ''
         const room = e.props.bodyColumns - label.length - button.length - hint.length - 16
         return (
@@ -251,6 +354,7 @@ export const register: Register = on => {
             <Button key="open" label={button} onPress={press} />
             <Button key="hide" label="Hide" dimColor plain onPress={async () => {
               await update($, isHidden, () => true)
+              await update($, pop, () => null)
               $.ui.toast('Hidden here. Type /step to bring it back.')
             }} />
             {hint && <Text dimColor>{hint}</Text>}
@@ -265,26 +369,27 @@ export const register: Register = on => {
       return line('Vibe Check', 'built something? get your first user', 'Start', () => start($))
     }
 
+    const frame = (look: Mood, content: ReturnType<typeof drawPixels>) => (hasGlitch ? <Box gap="sm">{drawPixels({ Box, Text }, bigGlitch(look))}{content}</Box> : content)
     const shut = <Button key="close" label="Close" onPress={() => close($)} />
     const intro = said ? <Text>{said}</Text> : null
     const hint = keys ? <Text dimColor>{`${keys} to use this`}</Text> : null
 
     if (state.kind === 'thinking') {
-      return <Box width={width} gap="sm"><Text color="claude" bold>Vibe Check</Text><Text dimColor>finding your next step… you can keep coding</Text>{shut}</Box>
+      return frame('load', <Box width={width} gap="sm"><Text color="claude" bold>Vibe Check</Text><Text dimColor>finding your next step… you can keep coding</Text>{shut}</Box>)
     }
     // Shown above the current step, which stays usable without a connection.
     const trouble = state.kind === 'failed' ? (
       <Box gap="sm"><Text color="warning">{state.reason}</Text><Button key="retry" label="Try again" onPress={() => think($)} /></Box>
     ) : null
     if (state.kind === 'asking') {
-      return (
+      return frame('idle', (
         <Box flexDirection="column" width={width}>
           {intro}
           <Text color="claude" bold>{state.question}</Text>
           <Input key="reply" autoFocus placeholder="Type your answer, then Enter" submitLabel="send" onSubmit={text => answer($, state.question, text)} />
           <Box gap="sm">{shut}{hint}</Box>
         </Box>
-      )
+      ))
     }
     if (now.kind === 'unknown') {
       return (
@@ -303,7 +408,7 @@ export const register: Register = on => {
       )
     }
     if (now.kind !== 'step') {
-      return (
+      return frame(trouble ? 'sad' : 'happy', (
         <Box flexDirection="column" width={width}>
           {trouble}
           <Text>You built something. Get the one next thing to do to get your first user.</Text>
@@ -315,13 +420,13 @@ export const register: Register = on => {
             {hint}
           </Box>
         </Box>
-      )
+      ))
     }
 
     const { step } = now
     const asked = `Last time: ${step.text} What happened?`
     const isRoomy = !isTerminal || e.props.maxRows >= 14
-    return (
+    return frame(trouble ? 'sad' : face, (
       <Box flexDirection="column" width={width}>
         {trouble}
         {intro}
@@ -344,9 +449,13 @@ export const register: Register = on => {
           <Button key="not-done" label="Didn't do it" onPress={() => answer($, asked, "I didn't do it.")} />
           <Button key="other" label="Different step" onPress={() => answer($, asked, 'I want to skip this one. Give me a different step.')} />
           {shut}
+          <Button key="mute" plain dimColor label={muted ? 'Pop-ups: off' : 'Pop-ups: on'} onPress={async () => {
+            await $.store.set(MUTE, !muted)
+            await update($, isMuted, () => !muted)
+          }} />
           {hint}
         </Box>
       </Box>
-    )
+    ))
   })
 }

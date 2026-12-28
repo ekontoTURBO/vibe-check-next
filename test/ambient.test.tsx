@@ -1,7 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { parseReply } from '../ambient/coach'
+import { bigGlitch, smallGlitch, toRuns } from '../ambient/glitch'
 import { applyChange, openStep, withoutContacts } from '../ambient/journey'
+import { nudge } from '../ambient/nudge'
 
 const NOTES = '.vibe-check/journey.md'
 const IGNORE = '.vibe-check/.gitignore'
@@ -52,8 +54,15 @@ function world(on: any, files: Record<string, string>, replies: unknown[] = [], 
   const seen = { prompts: [] as any[], copied: [] as string[], files, store, bump: (path: string) => { versions[path] = (versions[path] ?? 1) + 1 } }
   const norm = (path: string) => path.replaceAll('\\', '/').replace(/^.*?\/work\//, '')
   const clock = mock.clock(on, { now: Date.UTC(2026, 11, 28, 12) })
-  on('store.get', (_: any, e: any) => ({ value: store[e.key] }))
-  on('store.set', (_: any, e: any) => { store[e.key] = e.value; return { value: undefined } })
+  const kept: Record<string, number> = {}
+  on('store.get', (_: any, e: any) => ({ value: store[e.key], ...(e.isVersioned && { version: kept[e.key] ?? 0 }) }))
+  on('store.set', (_: any, e: any) => {
+    if (e.ifVersion !== undefined && e.ifVersion !== (kept[e.key] ?? 0)) return { value: { isSet: false, version: kept[e.key] ?? 0 } }
+    store[e.key] = e.value
+    kept[e.key] = (kept[e.key] ?? 0) + 1
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: kept[e.key] } }
+  })
+  on('session.state', (_: any, e: any) => ({ status: e.status }))
   on('ui.focus', { plugin: '*' }, () => ({}))
   on('fs.exists', (_: any, e: any) => ({ value: norm(e.path) in files }))
   on('fs.read', (_: any, e: any) => ({ value: norm(e.path).endsWith('SKILL.md') ? '---\nname: next\n---\nRULES' : files[norm(e.path)] }))
@@ -85,7 +94,8 @@ function world(on: any, files: Record<string, string>, replies: unknown[] = [], 
   return { ...seen, clock }
 }
 const begin = ($: any) => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-const mine = { 'step:/work': JSON.stringify(STEP) }
+const loud = { 'step:/work': JSON.stringify(STEP) }
+const mine = { ...loud, isMuted: true }
 const allText = async (ui: any) => (await ui.findAll({ type: 'Text' })).map((one: any) => one.text).join('\n')
 
 test('the step shows above the prompt on every surface', async ($, on) => {
@@ -343,6 +353,115 @@ test('notes survive headings in messages, loose headings, Windows line ends and 
   expect(second).toContain(`${NEXT.step} replaced by a newer step.`)
   expect(openStep(second)?.message).toBe('Write to hello@cafe.example')
   expect(second).toContain('i hate planning workouts')
+})
+
+const beside = (columns = 120) => ({
+  plugin: 'vibe-check', component: 'BesidePrompt' as const, requestId: 'beside', surface: 'terminal' as const,
+  viewport: { columns, rows: 45, isFullscreen: true },
+  props: { maxColumns: 20, floatRows: 8, floatColumns: 40, isWorking: false, view: {} },
+})
+const OLD = { [NOTES]: SAVED, [IGNORE]: '*\n' }
+
+test('Glitch reminds about a step from yesterday, then leaves by himself', async ($, on) => {
+  const w = world(on, OLD, [], loud)
+  await begin($)
+  const ui = await $.ui.mount(beside() as any)
+  expect(await allText(ui)).toContain('Still open from yesterday')
+  await w.clock.advance(36_000)
+  expect(await allText(ui)).not.toContain('Still open')
+  expect(await allText(ui)).toContain('▀')
+  await w.clock.advance(3_600_000)
+  expect(await allText(ui)).not.toContain('Still open')
+  await ui.unmount()
+})
+
+test('Glitch waits until Claude has been busy for a while', async ($, on) => {
+  const w = world(on, { ...OLD, [NOTES]: SAVED.replace('2026-12-27', '2026-12-28') }, [], loud)
+  await begin($)
+  const ui = await $.ui.mount(beside() as any)
+  await w.clock.advance(60_000)
+  expect(await allText(ui)).not.toContain('Claude is busy')
+  await $.session.state({ status: 'busy' })
+  await w.clock.advance(8_000)
+  expect(await allText(ui)).not.toContain('Claude is busy')
+  await w.clock.advance(12_000)
+  expect(await allText(ui)).toContain('Claude is busy')
+  await ui.unmount()
+})
+
+test('without room for a bubble the row says it, and opening the step ends it', async ($, on) => {
+  world(on, OLD, [], loud)
+  await begin($)
+  const ui = await $.ui.mount({ ...band(), surface: 'vscode' })
+  expect(await allText(ui)).toContain('Still open from yesterday')
+  await ui.press({ key: 'open' })
+  await ui.press({ key: 'close' })
+  expect(await allText(ui)).toContain('Ask one friend')
+  await ui.unmount()
+})
+
+test('pop-ups can be switched off for good', async ($, on) => {
+  const w = world(on, OLD, [], { ...loud, isMuted: true })
+  await begin($)
+  const ui = await $.ui.mount(beside() as any)
+  expect(await allText(ui)).not.toContain('Still open')
+  await ui.unmount()
+  const pane = await openRow($)
+  await pane.press({ key: 'mute' })
+  expect(w.store['isMuted']).toBe(false)
+  await pane.unmount()
+})
+
+test('he says hello once, and a planted step never makes him talk', async ($, on) => {
+  const w = world(on, { 'README.md': '# RepBuddy' })
+  await begin($)
+  const ui = await $.ui.mount(beside() as any)
+  expect(await allText(ui)).toContain("I'm Glitch")
+  await w.clock.advance(36_000)
+  await begin($)
+  expect(await allText(ui)).not.toContain("I'm Glitch")
+  w.files[NOTES] = PLANTED
+  await w.clock.advance(8_000)
+  await $.session.state({ status: 'busy' })
+  await w.clock.advance(60_000)
+  expect(await allText(ui)).not.toContain('Still open')
+  await ui.unmount()
+})
+
+test('an answer that arrives after closing brings him back', async ($, on) => {
+  const w = world(on, OLD, [NEXT], { ...loud, 'nudge:/work': { at: Date.UTC(2026, 11, 28, 11), count: 1, step: STEP.text } }, undefined, 20_000)
+  await begin($)
+  const pane = await openRow($)
+  await pane.press({ key: 'sent' })
+  await pane.press({ key: 'close' })
+  const ui = await $.ui.mount(beside() as any)
+  await w.clock.advance(21_000)
+  expect(await allText(ui)).toContain('Your next step is ready')
+  await ui.unmount()
+  await pane.unmount()
+})
+
+test('reminders are rare and stop when ignored', () => {
+  const HOUR = 3_600_000
+  const base = { now: 100 * HOUR, today: '2026-12-28', moment: 'working' as const, step: 'a', date: '2026-12-28', savedAt: 90 * HOUR, last: null }
+  expect(nudge(base)?.text).toContain('Claude is busy')
+  expect(nudge({ ...base, moment: 'start' })).toBeNull()
+  expect(nudge({ ...base, savedAt: 99.9 * HOUR })).toBeNull()
+  expect(nudge({ ...base, last: { at: 98 * HOUR, count: 1, step: 'other' } })).toBeNull()
+  expect(nudge({ ...base, last: { at: 90 * HOUR, count: 2, step: 'a' } })?.text).toContain('too big')
+  expect(nudge({ ...base, last: { at: 90 * HOUR, count: 4, step: 'a' } })).toBeNull()
+  expect(nudge({ ...base, last: { at: 90 * HOUR, count: 4, step: 'other' } })?.next.count).toBe(1)
+  expect(nudge({ ...base, date: 'nonsense' })?.text).toContain('Claude is busy')
+})
+
+test('every face of Glitch is drawn whole', () => {
+  for (const look of ['idle', 'happy', 'sad', 'win', 'load'] as const) {
+    for (const [pixels, width, height] of [[bigGlitch(look), 16, 8], [smallGlitch(look), 8, 3]] as const) {
+      const lines = toRuns(pixels)
+      expect(lines).toHaveLength(height)
+      for (const line of lines) expect(line.map(run => run.text).join('')).toHaveLength(width)
+    }
+  }
 })
 
 test('odd notes and replies are handled', () => {

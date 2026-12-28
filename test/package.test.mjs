@@ -49,7 +49,7 @@ test('the skill runs nothing when it loads', () => {
 test('the row in ambient/ is the only program shipped, and only Claude Code loads it', () => {
   const shipped = tracked.filter((file) => !file.startsWith('test/'));
   assert.deepEqual(shipped.filter((file) => /\.(m?js|tsx?|py|sh|ps1|cmd|bat|exe)$|hooks|mcp/i.test(file)).sort(), [
-    'ambient/coach.ts', 'ambient/hooks.json', 'ambient/journey.ts', 'ambient/register.tsx', 'types/index.d.ts',
+    'ambient/coach.ts', 'ambient/glitch.tsx', 'ambient/hooks.json', 'ambient/journey.ts', 'ambient/nudge.ts', 'ambient/register.tsx', 'types/index.d.ts',
   ]);
   assert.deepEqual(json('ambient/hooks.json'), { modules: ['./register.tsx'] });
   assert.equal(json(manifests[0]).hooks, './ambient/hooks.json');
@@ -60,7 +60,7 @@ test('the row in ambient/ is the only program shipped, and only Claude Code load
 });
 
 test('the row cannot use the network, run programs, delete files or read the conversation', () => {
-  const code = ['coach.ts', 'journey.ts', 'register.tsx'].map((file) => read(`ambient/${file}`)).join('\n');
+  const code = ['coach.ts', 'glitch.tsx', 'journey.ts', 'nudge.ts', 'register.tsx'].map((file) => read(`ambient/${file}`)).join('\n');
   const used = new Set([...code.matchAll(/\$\.([a-z]+\.[a-zA-Z]+)/g)].map(([, call]) => call));
   assert.deepEqual([...used].sort(), [
     'clock.every', 'clock.now', 'command.register', 'fs.exists', 'fs.read', 'fs.stat', 'fs.write', 'model.complete',
