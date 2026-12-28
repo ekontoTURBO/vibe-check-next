@@ -456,7 +456,7 @@ test('reminders are rare and stop when ignored', () => {
 
 test('every face of Glitch is drawn whole', () => {
   for (const look of ['idle', 'happy', 'sad', 'win', 'load'] as const) {
-    for (const [pixels, width, height] of [[bigGlitch(look), 16, 8], [smallGlitch(look), 8, 3]] as const) {
+    for (const [pixels, width, height] of [[bigGlitch(look), 16, 8], [smallGlitch(look), 9, 4]] as const) {
       const lines = toRuns(pixels)
       expect(lines).toHaveLength(height)
       for (const line of lines) expect(line.map(run => run.text).join('')).toHaveLength(width)

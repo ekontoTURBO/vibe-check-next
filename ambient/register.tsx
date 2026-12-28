@@ -32,7 +32,7 @@ const isHidden = atom({ plugin: 'vibe-check', key: 'isHidden' } as const, false,
 type Engine = EngineInterface
 
 /** Width of small Glitch, in columns. */
-const SMALL = 8
+const SMALL = 9
 /** Glitch and his bubble cover part of the chat for a moment, so they need a big window. Claude Code lends them 8 rows and 40 columns. */
 const hasBubble = (window?: { columns: number; rows: number; isFullscreen?: boolean }) =>
   Boolean(window?.isFullscreen && window.columns >= 100 && window.rows >= 36)
@@ -313,7 +313,7 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     if (!popped || !hasBubble(e.viewport) || e.props.floatRows < 8) return drawPixels({ Box, Text }, smallGlitch(state.kind === 'thinking' ? 'load' : 'idle'))
     return (
-      <Box width={SMALL} height={3}>
+      <Box width={SMALL} height={4}>
         <Box position="absolute" anchor="above" right={0} alignItems="center">
           <Box borderStyle="round" borderColor="#ff77b8" paddingX={1} width={Math.min(34, e.props.floatColumns - 16)}><Text>{popped.text}</Text></Box>
           {drawPixels({ Box, Text }, bigGlitch(popped.mood))}
