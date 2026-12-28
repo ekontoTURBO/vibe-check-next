@@ -1,4 +1,5 @@
-export type Step = { text: string; done: string; message: string }
+/** `about` says who or where exactly, and why. It is left out when there is nothing to add, as in notes from before it existed. */
+export type Step = { text: string; done: string; message: string; about?: string }
 
 /** What the notes file holds now, as far as drawing needs it. */
 export type View =
@@ -11,7 +12,7 @@ export type View =
 
 export type Phase =
   | { kind: 'idle' }
-  | { kind: 'thinking' }
+  | { kind: 'thinking'; isLooking?: boolean }
   | { kind: 'asking'; question: string }
   | { kind: 'failed'; reason: string }
 

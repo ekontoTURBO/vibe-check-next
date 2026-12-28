@@ -15,12 +15,12 @@ The question this version answers: do people actually do the step?
 - Works in Claude Code first, then Codex, then Antigravity, from the same skill file.
 
 ## Non-goals
-Reminders outside the coding agent, phone app, dashboard, accounts, streaks, sending messages, finding or scraping leads, quizzes.
+Accounts, streaks and points, sending messages, lists of leads, scraping, quizzes. The phone app is its own project and shares these rules and notes.
 
 ## Anti-goals
 - A list of ideas or a marketing plan. One step, always.
 - Anything that spams people or gets the user banned from a community.
-- Uploading or leaking the user's project or what their contacts said.
+- Leaking the user's project or what their contacts said.
 
 ## Approaches
 1. **Skill (picked for all three tools).** One instruction file the agent follows, plus a Markdown notes file. No runtime,
@@ -29,7 +29,7 @@ Reminders outside the coding agent, phone app, dashboard, accounts, streaks, sen
    opens in place and does the exchange in the background with the same rules file. A side panel was tried and dropped:
    opened from the row it cannot take the keyboard, so answers were typed into the coding chat.
 3. Reuse the old CLI with the user's own key. Works in any terminal, harder to set up, mostly quiz code.
-4. Phone app. Good for reminders, far more work. Later, if people come back.
+4. Phone app. Good for reminders and for steps away from the desk. Built on 2026-12-28 as a separate app that connects to the row.
 
 ## Behaviour
 **First run:** read the README, manifest and a few source files to see what was built. State it in one line.
@@ -68,9 +68,31 @@ never takes the keyboard. Terminals agree through a versioned stored value, so o
 `journey.md` is the only shared state. Every terminal checks it every 4 seconds. A save goes through only if the file is
 unchanged since it was read; otherwise the answer is worked out again on top of the newer notes, so neither is lost.
 
+## Knowing where the project stands
+The first real user got a step that asked for something he already saw in his numbers every week. So the row also reads files
+named like status documents, and the notes keep a short dated Status with the source of each fact. The rules forbid a step that
+finds out what is already known, and ask one short question when a fact is missing or old.
+
+## Real names
+"Ask a café owner" leaves the hard part to the person. When the best step is with a stranger, the model first says what to look
+for. A helper with only web search and page reading looks for up to four real ones and reads their own pages, and the final step
+names one. The helper never sees the notes, so a page that tries to give it orders has nothing to take. Its result is passed on
+as information, like project files. A refusal, a timeout or no result still ends in a usable step. Google Maps is asked only
+with the person's own key, because it is paid, and only to find websites: nothing from it is saved.
+
+## The phone
+A code made on the computer is the only key. The server stores one locked box for each code and knows neither the code nor what
+is inside. The box's address is a hash of the code, the key is another hash of it, and XChaCha20-Poly1305 locks the notes. Each save
+names the version it replaces, so two devices cannot overwrite each other. Notes changed on both sides are joined part by part:
+each part goes with the side that changed it, lists keep both, and a step that loses is listed under past steps. A save is
+remembered before it is sent, so a lost answer does not bring an old step back, and a counter inside the lock catches an old
+box that is put back. A deleted box is not filled again: that is how one side tells the other it disconnected. Without internet
+the deleting is finished later, and the panel says so.
+All terminals of a project together ask every 20 seconds. Notes the row does not recognise as the person's own are never shared.
+
 ## Safety
-- No telemetry and no network, except the row's request to Claude through the person's own login. The only project files
-  written are the two above. `test/package.test.mjs` lists every call the row may make.
+- No telemetry. The row talks to Claude through the person's own login, to our server only when a phone is connected, and to
+  Google Maps only with the person's own key. The only project files written are the two above. `test/package.test.mjs` lists every call the row may make.
 - Notes can arrive inside a downloaded project. A step that was not written on this computer is never shown as ours: the
   row says so and asks. Recognised steps are remembered outside the project.
 - The row removes emails and phone numbers from what it writes about people, whatever the model returns. Steps and

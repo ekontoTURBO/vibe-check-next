@@ -4,14 +4,15 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Mood, Phase, Phone, Pop, Step, View } from '../types'
-import { parseReply, request, rules, SCHEMA } from './coach'
+import { parseReply, request, rules, SCHEMA, SCHEMA_WITH_SEARCH, searchIn } from './coach'
 import { bigGlitch, drawPixels, smallGlitch } from './glitch'
 import { addSaid, applyChange, hidesAll, isSent, openDate, openStep, rungOf, sameStep } from './journey'
 import type { Change, Said } from './journey'
-import { asCode, disconnect, LinkError, SERVICE, showCode, sync, toCode } from './link'
+import { asCode, disconnect, LinkError, newLink, NOT_DELETED, SERVICE, showCode, sync, toCode } from './link'
 import type { Link, Send } from './link'
 import { asNudged, BUSY_FOR, nudge, SHOW_FOR } from './nudge'
 import type { Moment } from './nudge'
+import { lookUp, report, SCOUT } from './scout'
 import { encode } from './vendor/qr.js'
 
 const NOTES = '.vibe-check/journey.md'
@@ -55,6 +56,7 @@ let cwd = ''
 let seen: number | undefined
 let row = ''
 let busySince = 0
+let mapsKey = ''
 // Claude can change folders during a session, so every path starts at the folder it was opened in.
 const at = (file: string) => `${cwd}/${file}`
 const readOr = async ($: Engine, file: string) => ((await $.fs.exists(at(file))) ? await $.fs.read(at(file)) : null)
@@ -64,6 +66,8 @@ const offKey = () => `off:${cwd}`
 const nudgeKey = () => `nudge:${cwd}`
 const linkKey = () => `link:${cwd}`
 const turnKey = () => `link-turn:${cwd}`
+/** Codes whose box still has to be deleted. */
+const goneKey = () => `link-gone:${cwd}`
 const MUTE = 'isMuted'
 const MET = 'hasMetGlitch'
 
@@ -73,6 +77,8 @@ const dayOf = (time: number) => {
 }
 
 const trust = ($: Engine, step: Step | null) => $.store.set(trustKey(), JSON.stringify(step))
+/** Notes can arrive with a downloaded project, so nothing from notes that were not written here is shown, sent or shared as ours. */
+const isOurs = async ($: Engine, notes: string) => (await $.store.get(trustKey())) === JSON.stringify(openStep(notes))
 
 // The notes are the single source of truth: every terminal in this project reads the same file.
 async function refresh($: Engine, isForced = false) {
@@ -86,9 +92,7 @@ async function refresh($: Engine, isForced = false) {
   if (hasNotes) {
     const text = await $.fs.read(at(NOTES))
     const step = openStep(text)
-    const trusted = await $.store.get(trustKey())
-    // Notes can arrive with a downloaded project, so nothing from notes that were not written here is shown or used as ours.
-    if (trusted !== JSON.stringify(step)) next = { kind: 'unknown', step }
+    if (!(await isOurs($, text))) next = { kind: 'unknown', step }
     else next = step ? { kind: 'step', step, date: openDate(text), savedAt: version, isSent: isSent(text) } : { kind: 'between' }
   } else if (await $.store.get(offKey())) {
     next = { kind: 'off' }
@@ -171,38 +175,69 @@ const tell = ($: Engine, kind: Phone['kind'], trouble = '') => update($, phone, 
 
 /** One round with the phone. Only notes that were written here are shared, and what comes back is joined, never pasted over. */
 async function share($: Engine, isForced = false) {
-  const { value, version } = await $.store.get(linkKey(), { isVersioned: true })
+  const { value, version: first } = await $.store.get(linkKey(), { isVersioned: true })
   const link = value as Link | undefined
-  if (!link) {
+  const isGone = Boolean(await $.store.get(goneKey()))
+  if (!link && !isGone) {
     if (!['off', 'ended'].includes((await read($, phone)).kind)) await tell($, 'off')
     return
   }
-  if (!['step', 'between'].includes((await read($, view)).kind)) return
+  if (!isGone && !['step', 'between'].includes((await read($, view)).kind)) return
   const turn = await $.store.get(turnKey(), { isVersioned: true })
   const time = await $.clock.now()
   if (!isForced && time - Number(turn.value ?? 0) < SHARE_EVERY) return
   if (!(await $.store.set(turnKey(), time, { ifVersion: turn.version })).isSet && !isForced) return
+  if (isGone) await sweep($)
+  if (!link || !['step', 'between'].includes((await read($, view)).kind)) return
+  let version = first
+  const keep = async (next: Link) => {
+    const kept = await $.store.set(linkKey(), next, { ifVersion: version })
+    version = kept.version
+    return kept.isSet
+  }
   try {
     const { version: file } = await $.fs.stat(at(NOTES))
     const mine = await $.fs.read(at(NOTES))
-    const result = await sync({ link, mine, name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? '', isPhone: false, send: send($), nonce })
+    if (!(await isOurs($, mine))) return await refresh($, true)
+    const result = await sync({ link, mine, name: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? '', isPhone: false, send: send($), nonce, keep })
+    if (result.kind === 'stopped') return
     if (result.kind === 'ended') {
       await $.store.delete(linkKey(), { ifVersion: version })
       return await tell($, 'ended')
     }
     if (result.notes !== mine) {
-      await hideFromGit($, true)
+      const warning = await hideFromGit($, true)
       if (file === undefined) await $.fs.write(at(NOTES), result.notes)
-      // Changed here meanwhile: nothing is remembered, so the next round joins both again.
-      else if (!(await $.fs.write(at(NOTES), result.notes, { ifVersion: file })).isSet) return
+      else if (!(await $.fs.write(at(NOTES), result.notes, { ifVersion: file })).isSet) {
+        await keep({ ...result.link, base: mine })
+        return
+      }
       await trust($, openStep(result.notes))
       await refresh($, true)
+      if (warning) await update($, note, () => warning)
     }
-    await $.store.set(linkKey(), result.link, { ifVersion: version })
+    if (!(await keep(result.link)) && !(await $.store.get(linkKey()))) {
+      // Disconnected while this was on its way: what was just sent must not stay there.
+      await toDelete($, link.code)
+      return await sweep($)
+    }
     await tell($, result.link.isPhoneHere ? 'on' : 'waiting')
   } catch (error) {
     await tell($, link.isPhoneHere ? 'on' : 'waiting', error instanceof LinkError ? error.message : 'Our server cannot be reached right now. It tries again by itself.')
   }
+}
+
+const toDelete = async ($: Engine, code: string) => $.store.set(goneKey(), [...new Set([...(((await $.store.get(goneKey())) as string[] | undefined) ?? []), code])])
+
+/** Deletes the boxes the person disconnected from, and tries again later when our server cannot be reached. */
+async function sweep($: Engine) {
+  const codes = ((await $.store.get(goneKey())) as string[] | undefined) ?? []
+  const done: string[] = []
+  for (const code of codes) if (await disconnect(code, send($))) done.push(code)
+  // Another terminal may have added one meanwhile.
+  const left = (((await $.store.get(goneKey())) as string[] | undefined) ?? []).filter(code => !done.includes(code))
+  await (left.length ? $.store.set(goneKey(), left) : $.store.delete(goneKey()))
+  if (!(await $.store.get(linkKey()))) await tell($, 'off', left.length ? NOT_DELETED : '')
 }
 
 async function connect($: Engine) {
@@ -210,16 +245,15 @@ async function connect($: Engine) {
   const code = toCode(crypto.getRandomValues(new Uint8Array(20)))
   // Another terminal may have made one already: then that is the code to show.
   const { value, version } = await $.store.get(linkKey(), { isVersioned: true })
-  if (!value) await $.store.set(linkKey(), { code, base: '', version: '', isPhoneHere: false } satisfies Link, { ifVersion: version })
+  if (!value) await $.store.set(linkKey(), newLink(code), { ifVersion: version })
   await share($, true)
 }
 
 async function unlink($: Engine) {
   const link = (await $.store.get(linkKey())) as Link | undefined
+  if (link) await toDelete($, link.code)
   await $.store.delete(linkKey())
-  await tell($, 'off')
-  // If this fails, the box is deleted by itself 30 days after its last change.
-  if (link) await disconnect(link.code, send($)).catch(() => undefined)
+  await sweep($)
 }
 
 const showPhone = ($: Engine) => $.ui.open({ id: PHONE, title: 'Your phone', rows: 26, focus: true, closeOnEscape: true })
@@ -266,25 +300,46 @@ async function save($: Engine, change: Change, started: Step | null, today: stri
 
 const fail = ($: Engine, reason: string) => update($, phase, (): Phase => ({ kind: 'failed', reason }))
 
+/** Another terminal saves the notes first and says a moment later that they are ours. */
+async function isOursSoon($: Engine, notes: string) {
+  await $.clock.sleep(1000)
+  return isOurs($, notes)
+}
+
 async function ask($: Engine) {
   if ((await read($, phase)).kind === 'thinking') return
   await update($, phase, (): Phase => ({ kind: 'thinking' }))
   try {
     const today = dayOf(await $.clock.now())
-    const system = rules(await $.fs.read(`${$.plugin.root}/skills/next/SKILL.md`))
+    const skill = await $.fs.read(`${$.plugin.root}/skills/next/SKILL.md`)
     const project = await projectFacts($)
     // When another terminal saved first, the same answer is worked out again on top of the newer notes, so neither is lost.
     let warning = ''
+    // Looked up once for each step at most. Undefined until then.
+    let found: string | undefined
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const notes = await readOr($, NOTES)
+      if (notes !== null && !(await isOurs($, notes)) && !(await isOursSoon($, notes))) {
+        await refresh($, true)
+        return await fail($, 'Your notes were changed outside Vibe Check. Your answer is kept here.')
+      }
+      const canSearch = found === undefined
       const result = await $.model.complete({
         model: 'sonnet',
-        system,
-        prompt: request({ today, project, notes, talk: await read($, talk) }),
-        schema: SCHEMA,
+        system: rules(skill, { canSearch: true }),
+        prompt: request({ today, project, notes, talk: await read($, talk), found }),
+        schema: canSearch ? SCHEMA_WITH_SEARCH : SCHEMA,
         maxTokens: 3000,
         timeoutMs: 90_000,
       })
+      const search = canSearch && result.isAnswered ? searchIn(result.text) : null
+      if (search) {
+        await update($, phase, (): Phase => ({ kind: 'thinking', isLooking: true }))
+        found = await lookUp($, search, mapsKey).catch(() => '')
+        await update($, phase, (): Phase => ({ kind: 'thinking' }))
+        attempt -= 1
+        continue
+      }
       const reply = result.isAnswered ? parseReply(result.text) : null
       if (!reply) return await fail($, 'No answer this time. Your notes are unchanged.')
       if ('question' in reply) {
@@ -355,7 +410,16 @@ function drawCode(code: string) {
     data.map((_, x) => { const [up, down] = [dot(row * 2, x), dot(row * 2 + 1, x)]; return up && down ? '█' : up ? '▀' : down ? '▄' : ' ' }).join(''))
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  mapsKey = typeof options.googleMapsKey === 'string' ? options.googleMapsKey.trim() : ''
+
+  // Our helper is not offered to Claude, and what it finds goes to the row, not into the conversation.
+  on('agent.offer', { agent: SCOUT }, () => ({ isOffered: false }))
+  on('agent.report', { subagentType: SCOUT }, (_, e) => {
+    report(e.agentId, e.status, e.text)
+    return { consumed: 'shown in the Vibe Check row' }
+  })
+
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
     if (e.isInteractive) {
@@ -407,6 +471,7 @@ export const register: Register = on => {
           {kind === 'ended' && <Text color="warning">Your phone disconnected, or this was not used for 30 days.</Text>}
           <Text bold>Have your step on your phone too</Text>
           <Text>Your notes are locked on this computer before they leave it. Only your phone can open them, not us.</Text>
+          {problem}
           <Text dimColor>The locked copy is on our server and is deleted 30 days after the last change, or when you disconnect.</Text>
           {canShare
             ? <Box><Button key="code" label={kind === 'working' ? 'One moment…' : 'Show the code'} variant="primary" autoFocus onPress={() => connect($)} /></Box>
@@ -513,9 +578,9 @@ export const register: Register = on => {
           </Box>
         )
       }
-      if (state.kind === 'thinking') return line('Vibe Check', 'finding your next step…', 'Open', () => open($))
+      if (state.kind === 'thinking') return line('Vibe Check', state.isLooking ? 'looking for real people and places…' : 'finding your next step…', 'Open', () => open($))
       if (state.kind === 'asking') return line('Vibe Check', state.question, 'Answer', () => open($))
-      if (now.kind === 'step' && now.isSent) return line('Sent', `Any answer yet? ${now.step.text}`, 'Open', () => open($))
+      if (now.kind === 'step' && now.isSent) return line('Done', `Any answer yet? ${now.step.text}`, 'Open', () => open($))
       if (now.kind === 'step') return line(e.props.isWorking ? 'While Claude works' : 'Today', now.step.text, 'Open', () => open($))
       if (now.kind === 'unknown') return line('Vibe Check', 'found saved notes in this project', 'Look', () => open($))
       if (now.kind === 'between') return line('Vibe Check', 'ready for your next step?', 'Yes', () => start($))
@@ -528,7 +593,7 @@ export const register: Register = on => {
     const hint = keys ? <Text dimColor>{`${keys} to use this`}</Text> : null
 
     if (state.kind === 'thinking') {
-      return frame('load', <Box width={width} gap="sm"><Text color="claude" bold>Vibe Check</Text><Text dimColor>finding your next step… you can keep coding</Text>{shut}</Box>)
+      return frame('load', <Box width={width} gap="sm"><Text color="claude" bold>Vibe Check</Text><Text dimColor>{state.isLooking ? 'looking on the web for real people and places… about a minute, you can keep coding' : 'finding your next step… you can keep coding'}</Text>{shut}</Box>)
     }
     // Shown above the current step, which stays usable without a connection.
     const trouble = state.kind === 'failed' ? (
@@ -549,6 +614,7 @@ export const register: Register = on => {
         <Box flexDirection="column" width={width}>
           <Text>These notes were not written here, or were changed since. All of them: .vibe-check/journey.md</Text>
           {now.step && <Text dimColor>{`Step: ${now.step.text}`}</Text>}
+          {now.step?.about && <Text dimColor>{`About: ${now.step.about}`}</Text>}
           {now.step?.message && <Text dimColor>{`Message: ${now.step.message}`}</Text>}
           {now.step?.done && <Text dimColor>{`Done when: ${now.step.done}`}</Text>}
           <Text>Are they yours? If you do not recognise them, do not follow them.</Text>
@@ -584,6 +650,7 @@ export const register: Register = on => {
         {trouble}
         {intro}
         <Text><Text color="claude" bold>{'Today  '}</Text>{step.text}</Text>
+        {step.about && <Text dimColor>{step.about}</Text>}
         {step.message && (
           <Box borderStyle={isRoomy ? 'round' : undefined} borderDimColor paddingX={1}><Text>{step.message}</Text></Box>
         )}
@@ -591,18 +658,18 @@ export const register: Register = on => {
           {step.message && (
             <Button key="copy" label="Copy message" variant="primary" onPress={async press => {
               const { isCopied } = await $.ui.copy({ text: step.message, surface: press.surface })
-              $.ui.toast(isCopied ? 'Copied. Now send it.' : 'Could not copy. Select the text instead.')
+              $.ui.toast(isCopied ? 'Copied.' : 'Could not copy. Select the text instead.')
             }} />
           )}
           {step.done && <Text dimColor>{`Done when: ${step.done}`}</Text>}
         </Box>
         <Input key="reply" autoFocus placeholder="How did it go? They said…" submitLabel="send" onSubmit={text => answer($, asked, text)} />
         <Box gap="sm" flexWrap="wrap">
-          <Button key="sent" label="Sent, no reply yet" onPress={() => answer($, asked, 'I sent it, no answer yet.')} />
+          <Button key="sent" label="Did it, no answer yet" onPress={() => answer($, asked, 'I did it, no answer yet.')} />
           <Button key="not-done" label="Didn't do it" onPress={() => answer($, asked, "I didn't do it.")} />
           <Button key="other" label="Different step" onPress={() => answer($, asked, 'I want to skip this one. Give me a different step.')} />
           {shut}
-          <Button key="phone" plain dimColor label={linked.kind === 'on' ? 'Phone: connected' : 'Connect phone'} onPress={() => showPhone($)} />
+          <Button key="phone" plain dimColor label={linked.kind !== 'on' ? 'Connect phone' : linked.trouble ? 'Phone: not in step' : 'Phone: connected'} onPress={() => showPhone($)} />
           <Button key="mute" plain dimColor label={muted ? 'Pop-ups: off' : 'Pop-ups: on'} onPress={async () => {
             await $.store.set(MUTE, !muted)
             await update($, isMuted, () => !muted)

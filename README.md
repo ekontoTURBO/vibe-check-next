@@ -30,6 +30,8 @@ vibe   Today: message one of those friends and ask about the last time
 
 Didn't do it? No guilt, you get a smaller step. Nobody answered? You get another person to try.
 
+Don't know anyone? It looks on the web for a real one: a café with its address and a good time to visit, or a forum where people talk about the problem right now, with the link.
+
 ## Install
 
 Pick the tool you use. There is no account and no API key. If you see "git not found", install [Git](https://git-scm.com/downloads), open a new terminal and try again.
@@ -55,6 +57,14 @@ Then start Claude Code in the folder that holds your app's files. The row appear
 - **No row?** It needs a README, a package file or an `index.html` in the folder; type `/step` to open it anyway. Still nothing? Update Claude Code (this was tested on 2.1.358), or type `/next` and do it in the chat.
 
 Using VS Code or the desktop app? Plugins are shared on the same computer, so installing it once in the terminal is enough. In VS Code you can also type `/plugins`, add `ekontoTURBO/vibe-check-next` under Marketplaces and install `vibe-check`.
+
+#### See your step on your phone
+
+Type `/phone` and choose "Show the code". In the Vibe Check app on your phone, choose "Connect my computer" and scan it. Your phone then shows the same step, and whatever you answer on one shows up on the other. To stop, open `/phone` again and choose Disconnect. The phone app is still being tested.
+
+#### Look on Google Maps too (optional)
+
+Vibe Check finds places by searching the web, which needs nothing from you. If you have your own key for Google's [Places API (New)](https://developers.google.com/maps/documentation/places/web-service/overview), you can add it in the plugin's settings (type `/plugin`), and it also looks on Google Maps for local businesses. Google bills you for that after its free monthly amount.
 
 ### Codex
 
@@ -85,6 +95,7 @@ In all three you can also just ask: "how do I get my first user?"
 - **Come back any time.** It remembers the step you were on.
 - **You send the messages, not the agent.** You copy the text and send it yourself.
 - **It is told not to help with spam** or made-up user numbers.
+- **It knows where you are.** It reads status files like `METRICS.md` or `TODO.md` in your project, so it does not tell you to find out what you already know.
 - **It speaks your language.** Write in Polish, get Polish back.
 
 ## Your notes and your privacy
@@ -93,10 +104,14 @@ Your notes are one readable file, `.vibe-check/journey.md`, in your project. You
 
 Which steps are yours, when Glitch last spoke and whether pop-ups are off are remembered by Claude Code on your computer, outside the project.
 
-We collect nothing. There is no server and no tracking. There are two parts, both short enough to read:
+We collect nothing, and there is no tracking. If you connect a phone, your notes go through our server, locked on your computer with a code that only your phone gets, so we cannot read them. The locked copy is deleted when you disconnect (if you are offline, as soon as you are back), or 30 days after the last change. Without a phone, nothing goes to us at all.
+
+There are two parts, both open to read:
 
 - [One text file of instructions](skills/next/SKILL.md), used in all three tools.
-- [A small program](ambient/register.tsx) that draws the row in Claude Code. When you press Start or answer, it sends your README, your package file (such as `package.json`), your `index.html` if there is one, your notes and your answer to Claude through your own Claude Code login, and that counts towards your normal usage. It does not read your chat, your other code or `.env` files, and the only project files it writes are the notes and the file that hides them from git.
+- [A small program](ambient) that draws the row in Claude Code. When you press Start or answer, it sends these to Claude through your own Claude Code login, which counts towards your normal usage: your README, your package file (such as `package.json`), your `index.html` if there is one, up to six files in the main folder or `docs/` named like `STATUS`, `METRICS`, `PROGRESS`, `GOAL`, `ROADMAP`, `TODO`, `NOTES` or `CHANGELOG`, your notes and your answer. It does not read your chat, your other code or `.env` files, and the only project files it writes are the notes and the file that hides them from git.
+
+When a step needs someone you don't know, a helper searches the web through your Claude Code. It gets a description like "small cafés in Gliwice", not your notes, and it can only search and open web pages. Claude Code may ask you to allow that. If you say no, you get a step without it.
 
 Your AI provider's own privacy terms still apply.
 
@@ -124,7 +139,7 @@ npm run test:row    # presses every button of the row, free, needs Claude Code
 npm run test:live   # plays real conversations in Claude Code, uses your tokens
 ```
 
-The thinking behind it is in [docs/design.md](docs/design.md).
+The thinking behind it is in [docs/design.md](docs/design.md). The files in `ambient/vendor/` are open-source parts for the lock and the QR code; where they come from is in [their license file](ambient/vendor/LICENSES.txt).
 
 ## License
 

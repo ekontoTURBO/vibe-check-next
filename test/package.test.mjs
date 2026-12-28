@@ -49,7 +49,7 @@ test('the skill runs nothing when it loads', () => {
 test('the row in ambient/ is the only program shipped, and only Claude Code loads it', () => {
   const shipped = tracked.filter((file) => !file.startsWith('test/'));
   assert.deepEqual(shipped.filter((file) => /\.(m?js|tsx?|py|sh|ps1|cmd|bat|exe)$|hooks|mcp/i.test(file)).sort(), [
-    'ambient/coach.ts', 'ambient/glitch.tsx', 'ambient/hooks.json', 'ambient/journey.ts', 'ambient/link.ts', 'ambient/nudge.ts', 'ambient/register.tsx',
+    'ambient/coach.ts', 'ambient/glitch.tsx', 'ambient/hooks.json', 'ambient/journey.ts', 'ambient/link.ts', 'ambient/nudge.ts', 'ambient/register.tsx', 'ambient/scout.ts',
     'ambient/vendor/locks.d.ts', 'ambient/vendor/locks.js', 'ambient/vendor/qr.d.ts', 'ambient/vendor/qr.js', 'types/index.d.ts',
   ]);
   assert.deepEqual(json('ambient/hooks.json'), { modules: ['./register.tsx'] });
@@ -61,17 +61,19 @@ test('the row in ambient/ is the only program shipped, and only Claude Code load
 });
 
 test('the row talks only to our server, and cannot run programs, delete files or read the conversation', () => {
-  const code = ['coach.ts', 'glitch.tsx', 'journey.ts', 'link.ts', 'nudge.ts', 'register.tsx', 'vendor/locks.js', 'vendor/qr.js'].map((file) => read(`ambient/${file}`)).join('\n');
+  const code = ['coach.ts', 'glitch.tsx', 'journey.ts', 'link.ts', 'nudge.ts', 'register.tsx', 'scout.ts', 'vendor/locks.js', 'vendor/qr.js'].map((file) => read(`ambient/${file}`)).join('\n');
   const used = new Set([...code.matchAll(/\$\.([a-z]+\.[a-zA-Z]+)/g)].map(([, call]) => call));
   assert.deepEqual([...used].sort(), [
-    'clock.every', 'clock.now', 'command.register', 'fs.exists', 'fs.list', 'fs.read', 'fs.stat', 'fs.write', 'http.fetch', 'model.complete',
+    'agent.register', 'agent.spawn', 'clock.every', 'clock.now', 'clock.sleep', 'command.register', 'fs.exists', 'fs.list', 'fs.read', 'fs.stat', 'fs.write', 'http.fetch', 'model.complete',
     'plugin.root', 'store.delete', 'store.get', 'store.set', 'ui.copy', 'ui.focus', 'ui.open', 'ui.resolve', 'ui.toast',
   ]);
   assert.deepEqual([...new Set([...code.matchAll(/fs\.write\(at\((\w+)\)/g)].map(([, file]) => file))].sort(), ['IGNORE', 'NOTES']);
   assert.equal([...code.matchAll(/fs\.write\(/g)].length, [...code.matchAll(/fs\.write\(at\(/g)].length);
-  // One request, to one address, with only what link.ts has locked.
-  assert.deepEqual([...code.matchAll(/\bfetch\(([^,]*)/g)].map(([, to]) => to), ['`${SERVICE}/box`']);
-  assert.deepEqual([...code.matchAll(/https?:\/\/[\w.-]+/g)].map(([url]) => url), ['https://vibe-check-api-257028007846.europe-west1.run.app']);
+  // Our server gets only what link.ts has locked. Google Maps is asked only with the person's own key.
+  assert.match(code, /if \(!key \|\| !place\) return ''/);
+  assert.match(code, /tools: \['WebSearch', 'WebFetch'\],/);
+  assert.deepEqual([...code.matchAll(/\bfetch\(([^,]*)/g)].map(([, to]) => to), ['`${SERVICE}/box`', "'https://places.googleapis.com/v1/places:searchText'"]);
+  assert.deepEqual([...code.matchAll(/https?:\/\/[\w.-]+/g)].map(([url]) => url), ['https://api.vibecheck.cognitra.pl', 'https://places.googleapis.com']);
   assert.doesNotMatch(code, /\beval\b|\bimport\(|\.env\b/);
 });
 

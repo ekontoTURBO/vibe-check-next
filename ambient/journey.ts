@@ -42,23 +42,20 @@ const clean = (text: string) => oneLine(withoutContacts(text))
 export const hidesAll = (ignore: string | null) =>
   (ignore ?? '').split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#')).at(-1) === '*'
 
-/** Where the text under a heading starts and ends. A "## " line inside a closed code block is not a heading. */
-function section(notes: string, name: string) {
-  const found: { name: string; start: number; from: number }[] = []
+/** Where the text under each heading starts and ends. A "## " line inside a closed code block is not a heading. */
+function sections(notes: string) {
+  const found: { title: string; start: number; from: number }[] = []
   const lines = notes.split('\n')
   let offset = 0
   let isCode = false
   lines.forEach((line, index) => {
     if (line.startsWith('```')) isCode = !isCode && lines.slice(index + 1).some(later => /^```\s*$/.test(later))
-    else if (!isCode && line.startsWith('## ')) {
-      found.push({ name: line.slice(3).trim().toLowerCase(), start: offset, from: Math.min(offset + line.length + 1, notes.length) })
-    }
+    else if (!isCode && line.startsWith('## ')) found.push({ title: line.slice(3).trim(), start: offset, from: Math.min(offset + line.length + 1, notes.length) })
     offset += line.length + 1
   })
-  const index = found.findIndex(one => one.name === name.toLowerCase())
-  const here = found[index]
-  return here ? { from: here.from, to: found[index + 1]?.start ?? notes.length } : null
+  return found.map((one, index) => ({ ...one, to: found[index + 1]?.start ?? notes.length }))
 }
+const section = (notes: string, name: string) => sections(notes).find(one => one.title.toLowerCase() === name.toLowerCase()) ?? null
 
 const body = (notes: string, heading: string) => {
   const at = section(notes, heading)
@@ -93,10 +90,11 @@ export function openStep(notes: string): Step | null {
   const raw = body(unix(notes), OPEN)
   if (!raw || /^\(?(none|nothing|-)\b[^\n]*\)?$/i.test(raw)) return null
   const message = FENCE.exec(raw)?.[1]?.trim() ?? ''
-  const text = oneLine(raw.replace(FENCE, '').replace(/^\s*-?\s*\d{4}-\d{2}-\d{2}:\s*/, ''))
+  const about = /^About: *(.+)$/m.exec(raw.replace(FENCE, ''))?.[1]?.trim()
+  const text = oneLine(raw.replace(FENCE, '').replace(/^About:.*$/m, '').replace(/^\s*-?\s*\d{4}-\d{2}-\d{2}:\s*/, ''))
   if (!text) return null
   const [, before, done] = /^(.*?)\s*Done when:?\s*(.*)$/i.exec(text) ?? [null, text, '']
-  return { text: before || text, done: done ?? '', message }
+  return { text: before || text, done: done ?? '', message, ...(about && { about }) }
 }
 
 /** Facts about where the project stands, and the day they were checked, or "". */
@@ -110,12 +108,19 @@ const numberIn = (notes: string, name: string) => {
   return found === undefined ? null : Number(found)
 }
 
+/** Finished steps, the newest first. */
+export const doneSteps = (notes: string) =>
+  body(unix(notes), PAST).split('\n').flatMap(line => {
+    const [, date, text, outcome] = /^- (\d{4}-\d{2}-\d{2}): (.+?)[\s:]+(not done|done|skipped|replaced by a newer step)[.,]/.exec(line) ?? []
+    return outcome === 'done' ? [{ date: date!, text: text! }] : []
+  }).reverse()
+
 /** What really happened so far. Steps and people are counted in the notes, not estimated. */
 export function progressOf(notes: string) {
   const lines = (name: string) => body(unix(notes), name).split('\n').filter(line => /^- \d{4}-\d{2}-\d{2}/.test(line))
   return {
     rung: rungOf(notes),
-    done: lines(PAST).filter(line => /[\s:](not done|done|skipped|replaced by a newer step)[.,]/.exec(line)?.[1] === 'done').length,
+    done: doneSteps(notes).length,
     heard: lines(SAID).length,
     users: numberIn(notes, 'Users'),
     paying: numberIn(notes, 'Paying'),
@@ -153,20 +158,71 @@ function setStatus(notes: string, facts: string[], today: string) {
   return replaceBody(ready, STATUS, [`Checked ${today}.`, '', ...facts.map(fact => `- ${fact}`)].join('\n'))
 }
 
+/** The side that changed something, or undefined when both did. */
+const changed = <T>(old: T, here: T, there: T): { value: T } | undefined =>
+  here === there || here === old ? { value: there } : there === old ? { value: here } : undefined
+
+/** Lines both sides have, and what either one added. A line one side took out is gone: that was the person. */
+function joinLines(old: string, here: string, there: string) {
+  const [before, mine, theirs] = [old, here, there].map(text => new Set(text.split('\n'))) as [Set<string>, Set<string>, Set<string>]
+  const kept = there.split('\n').filter(line => !line.trim() || mine.has(line) || !before.has(line))
+  const added = here.split('\n').filter(line => line.trim() && !theirs.has(line) && !before.has(line))
+  return [...kept, ...added].join('\n').trim()
+}
+
+const FIELD = /^- ([A-Z][a-z]+):[^\n]*$/gm
+const topOf = (notes: string) => notes.slice(0, sections(notes)[0]?.start ?? notes.length)
+const fieldsOf = (notes: string) => new Map([...topOf(notes).matchAll(FIELD)].map(([line, name]) => [name!, line]))
+
+/** The lines above the first heading. Each field goes with the side that changed it. */
+function joinTop(old: string, here: string, there: string) {
+  const [before, mine, theirs] = [old, here, there].map(fieldsOf) as [Map<string, string>, Map<string, string>, Map<string, string>]
+  const words = [old, here, there].map(notes => topOf(notes).replace(FIELD, '').trim()) as [string, string, string]
+  const fields = [...new Set([...theirs.keys(), ...mine.keys()])].flatMap(name =>
+    (changed(before.get(name), mine.get(name), theirs.get(name)) ?? { value: theirs.get(name) }).value ?? [])
+  return [joinLines(...words).replace(/\n{2,}/g, '\n\n'), fields.join('\n')].filter(Boolean).join('\n\n')
+}
+
+type Parts = Map<string, { title: string; text: string }>
+/** Every section by its heading. A heading that is there twice counts as two. Our own headings are known in any spelling. */
+function partsOf(notes: string): Parts {
+  const parts: Parts = new Map()
+  for (const { title, from, to } of sections(notes)) {
+    const known = [STATUS, OPEN, SAID, PAST].find(name => name.toLowerCase() === title.toLowerCase()) ?? title
+    let key = known
+    while (parts.has(key)) key += '+'
+    parts.set(key, { title: known, text: notes.slice(from, to).trim() })
+  }
+  return parts
+}
+/** Sections only one side has come last. */
+const place = (parts: Parts, key: string) => (parts.has(key) ? [...parts.keys()].indexOf(key) : parts.size)
+
 /**
- * One version out of two that were changed apart. `base` is what both had before. The step in `theirs` wins when it is new,
- * and nothing people said and no past step is lost from either.
+ * One version out of two that were changed apart. `base` is what both had before. Every part goes with the side that changed it.
+ * Where both did, lists and own texts keep both, and otherwise `theirs` wins. A step that loses is still listed under past steps.
  */
 export function mergeNotes(base: string, mine: string, theirs: string): string {
   const [old, here, there] = [unix(base), unix(mine), unix(theirs)]
-  if (here === there || here === old) return there
-  if (there === old) return here
-  const isTheirs = !sameStep(openStep(there), openStep(old)) || sameStep(openStep(here), openStep(old))
-  const [top, other] = isTheirs ? [there, here] : [here, there]
-  return [SAID, PAST].reduce((notes, name) => {
-    const known = new Set([...body(old, name).split('\n'), ...body(notes, name).split('\n')])
-    return addLines(notes, name, body(other, name).split('\n').filter(line => line.trim() && !known.has(line)))
-  }, top)
+  const simple = changed(old, here, there)
+  if (simple) return simple.value
+  const [before, left, right] = [old, here, there].map(partsOf) as [Parts, Parts, Parts]
+  const parts = [...new Map([...left, ...right]).keys()].sort((a, b) => place(right, a) - place(right, b)).flatMap(key => {
+    const { title } = (right.get(key) ?? left.get(key))!
+    const [was, ours, news] = [before, left, right].map(side => side.get(key)?.text)
+    const newerStatus = (statusOf(here).checked > statusOf(there).checked ? ours : news)
+    const text = [SAID, PAST].includes(title) ? joinLines(was ?? '', ours ?? '', news ?? '')
+      : (changed(was, ours, news) ?? { value: title === OPEN ? news : title === STATUS ? newerStatus : joinLines(was ?? '', ours ?? '', news ?? '') }).value
+    return text === undefined ? [] : [`## ${title}\n${text ? `\n${text}\n` : ''}`]
+  })
+  let notes = `${[joinTop(old, here, there), ...parts].join('\n\n').trimEnd()}\n`
+  const open = openStep(notes)
+  const lost = openStep(here)
+  const isLost = lost && lost.text !== open?.text && lost.text !== openStep(old)?.text && !body(notes, PAST).includes(lost.text)
+  if (isLost) notes = addLines(notes, PAST, [`- ${openDate(here)}: ${lost.text} replaced by a newer step.`])
+  // "I did it" belongs to one step, so it only stays with that one.
+  const owners = [there, here].filter(side => sameStep(openStep(side), open))
+  return owners.some(isSent) ? notes : markSent(notes, null)
 }
 
 export function applyChange(current: string | null, change: Change, today: string): string {
@@ -179,7 +235,7 @@ export function applyChange(current: string | null, change: Change, today: strin
   notes = setField(notes, 'Paying', change.paying >= 0 ? String(change.paying) : '')
   notes = setStatus(notes, change.status.map(clean).filter(Boolean), today)
   notes = addSaid(notes, change.said, today)
-  const { text, done, message } = change.step
+  const { text, done, message, about } = change.step
   // An open step never vanishes without a trace, also when the answer was about another one.
   const isReplaced = change.outcome === 'none' && before?.text !== oneLine(text)
   if (before && (change.outcome !== 'none' || isReplaced)) {
@@ -187,5 +243,5 @@ export function applyChange(current: string | null, change: Change, today: strin
     notes = addLines(notes, PAST, [`- ${today}: ${before.text} ${outcome}. ${clean(change.outcomeNote)}`.trim()])
   }
   const fence = message ? `\n\n\`\`\`\n${unix(message).replace(/```/g, "'''").trim()}\n\`\`\`` : ''
-  return replaceBody(notes, OPEN, `${today}: ${oneLine(text)}${done ? ` Done when: ${oneLine(done)}` : ''}${fence}`)
+  return replaceBody(notes, OPEN, `${today}: ${oneLine(text)}${done ? ` Done when: ${oneLine(done)}` : ''}${about ? `\n\nAbout: ${oneLine(about)}` : ''}${fence}`)
 }

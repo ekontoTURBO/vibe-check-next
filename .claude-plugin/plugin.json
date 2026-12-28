@@ -1,6 +1,6 @@
 {
   "name": "vibe-check",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "You built something. Get the one next thing to do to get your first user.",
   "author": {
     "name": "Eryk Czekalski"
@@ -13,5 +13,20 @@
     "customers"
   ],
   "types": "./types/index.d.ts",
-  "hooks": "./ambient/hooks.json"
+  "hooks": "./ambient/hooks.json",
+  "userConfig": {
+    "googleMapsKey": {
+      "type": "string",
+      "title": "Google Maps key (optional)",
+      "description": "Your own key for the Places API (New). Vibe Check then also looks on Google Maps for local businesses. Google bills you for it after its free monthly amount. Without a key it searches the web.",
+      "sensitive": true,
+      "required": false
+    }
+  },
+  "network": {
+    "hosts": [
+      "api.vibecheck.cognitra.pl",
+      "places.googleapis.com"
+    ]
+  }
 }
