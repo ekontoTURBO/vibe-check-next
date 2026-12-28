@@ -49,7 +49,7 @@ the user saying so.
 
 ## Notes file
 `.vibe-check/journey.md` in the folder the agent was opened in, plain Markdown the user can read, edit or delete.
-`.vibe-check/.gitignore` containing `*` is written first, so notes about people never reach a public repo.
+`.vibe-check/.gitignore` containing `*` is written first, so git ignores the notes unless they were already tracked.
 People are described ("friend who trains at home"), never stored with full names, emails, phones or handles.
 Only what the user reported is written. Quotes stay in the user's words.
 

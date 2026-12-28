@@ -8,9 +8,10 @@ For people who can build with AI and have never sold anything. It lives inside t
 you    /next
 
 vibe   RepBuddy looks like a web app that builds a 15 minute home workout
-       from the gear you own. Who is it for?
+       from the gear you own. Who is it for, and do you know anyone
+       like that?
 
-you    people who train at home, a couple of my friends do
+you    people who train at home. a couple of my friends do
 
 vibe   Today: message one of those friends and ask about the last time
        they trained at home. Leave RepBuddy out of it for now.
@@ -25,11 +26,11 @@ Didn't do it? No guilt, you get a smaller step. Nobody answered? You get another
 
 ## Install
 
-Pick the tool you use. There is no account, no API key and nothing to set up.
+Pick the tool you use. There is no account and no API key. If you see "git not found", install [Git](https://git-scm.com/downloads), open a new terminal and try again.
 
 ### Claude Code
 
-Type these inside Claude Code, one at a time:
+Start Claude Code in your terminal and type these, one at a time:
 
 ```
 /plugin marketplace add ekontoTURBO/vibe-check-next
@@ -39,7 +40,9 @@ Type these inside Claude Code, one at a time:
 /plugin install vibe-check@vibe-check
 ```
 
-Then open your project and type `/next`. If it is not there yet, run `/reload-plugins`. If another add-on already uses that name, type `/vibe-check:next`.
+Then start Claude Code in the folder that holds your app's files and type `/next`. If it is not there yet, run `/reload-plugins`. If another add-on already uses that name, type `/vibe-check:next`.
+
+Using VS Code or the desktop app? Plugins are shared on the same computer, so installing it once in the terminal is enough. In VS Code you can also type `/plugins`, add `ekontoTURBO/vibe-check-next` under Marketplaces and install `vibe-check`.
 
 ### Codex
 
@@ -68,17 +71,17 @@ In all three you can also just ask: "how do I get my first user?"
 
 - **Open your agent in your project's main folder.** That is where your notes are kept.
 - **Come back with the same command.** It remembers the step you were on.
-- **It never sends anything.** You copy the message and send it yourself.
-- **It won't help you spam people** or make up user numbers.
+- **You send the messages, not the agent.** You copy the text and send it yourself.
+- **It is told not to help with spam** or made-up user numbers.
 - **It speaks your language.** Write in Polish, get Polish back.
 
 ## Your notes and your privacy
 
-Your notes are one readable file, `.vibe-check/journey.md`, in your project. You can edit or delete it whenever you like. The folder hides itself from git, so what people told you doesn't end up in a public repo. It is told to leave out surnames, emails, phone numbers and usernames.
+Your notes are one readable file, `.vibe-check/journey.md`, in your project. You can edit or delete it whenever you like. The folder tells git to ignore it, which keeps what people told you out of your repo. If you zip or upload your whole project some other way, leave `.vibe-check` out. Your agent is told not to write down surnames, emails, phone numbers and usernames.
 
-We collect nothing. There is no server, no tracking and no background program: the whole add-on is [one text file of instructions](skills/next/SKILL.md). Your coding agent reads your project and your notes the way it always does, so your AI provider's own privacy terms still apply.
+We collect nothing. There is no server, no tracking and no background program: the only part your agent follows is [one text file of instructions](skills/next/SKILL.md). Your coding agent reads your project and your notes the way it always does, so your AI provider's own privacy terms still apply.
 
-Your agent may ask before it saves the notes. That is its normal safety question, and saying yes only lets it edit the file it shows you.
+Your agent may ask before it saves the notes. That is its normal safety question. Pick the one-time yes: "allow all edits this session" covers your other files too.
 
 ## Uninstall
 
