@@ -1,0 +1,16 @@
+{
+  "name": "vibe-check",
+  "version": "0.1.0",
+  "description": "You built something. Get the one next thing to do to get your first user.",
+  "author": {
+    "name": "Eryk Czekalski"
+  },
+  "license": "MIT",
+  "keywords": [
+    "first-user",
+    "indie",
+    "side-project",
+    "customers"
+  ],
+  "skills": "./skills/"
+}

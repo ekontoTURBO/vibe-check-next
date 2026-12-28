@@ -1,0 +1,12 @@
+{
+  "name": "vibe-check-next",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tests for the Vibe Check skill. The skill itself needs no install step and no dependencies.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/package.test.mjs",
+    "test:live": "node test/live/run.mjs"
+  }
+}

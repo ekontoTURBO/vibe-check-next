@@ -1,0 +1,12 @@
+{
+  "name": "vibe-check",
+  "owner": { "name": "Eryk Czekalski" },
+  "description": "Vibe Check: one next step to your first user.",
+  "plugins": [
+    {
+      "name": "vibe-check",
+      "source": "./",
+      "description": "You built something. Get the one next thing to do to get your first user."
+    }
+  ]
+}

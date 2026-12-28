@@ -1,0 +1,4 @@
+node_modules/
+.env*
+.vibe-check/
+.DS_Store
