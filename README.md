@@ -4,24 +4,9 @@
 
 For people who can build with AI and have never sold anything. It lives inside the coding agent you already use. It gives you one small step, with the message already written, then asks how it went before giving you another.
 
-In Claude Code it is one quiet row above the prompt. You keep coding, and your chat stays about your code:
+In Claude Code it is one quiet row above the prompt, with a little robot called Glitch. You keep coding, and your chat stays about your code. When Claude is busy, Glitch may remind you. Open the step when you have a minute, and answer right there:
 
-```
-While Claude works  Ask a friend who trains at home how they picked…  [ Open ]  Hide
-```
-
-Open it when you have a minute. It answers right there, in the background:
-
-```
-Today  Ask a friend who trains at home how they picked their last workout.
-╭───────────────────────────────────────────────────────────────────────╮
-│ Hey, random question: last time you trained at home, how did you      │
-│ decide what to do?                                                    │
-╰───────────────────────────────────────────────────────────────────────╯
-[ Copy message ]  Done when: the message is sent.
-How did it go? They said…
-[ Sent, no reply yet ] [ Didn't do it ] [ Different step ] [ Close ]
-```
+![Two views of Claude Code. On top, Glitch says: Claude is busy, so you have a minute. Want to do your step? Below, the opened step with a message to copy and buttons to say how it went.](docs/glitch.png)
 
 In Codex and Antigravity, or if you prefer to chat, it is one command:
 
@@ -65,7 +50,7 @@ Then start Claude Code in the folder that holds your app's files. The row appear
 
 - **Use it with the keyboard:** press `ctrl+x`, then `tab`. Move with `tab`, press with `enter`, go back to your code with `esc`.
 - **Hide it:** choose Hide. Type `/step` to bring it back.
-- **Glitch, the little robot,** lives next to where you type. He pops up for 30 seconds when a step is still open and Claude is busy, or when you come back the next day. At most once every 3 hours per project, and after 4 times for one step he leaves you alone. To stop him, open the row and choose "Pop-ups: on". He needs the full-screen view and a window at least 100 columns wide; in a smaller one the row speaks for him.
+- **Glitch, the little robot,** lives next to where you type. He pops up for 30 seconds when a step is still open and Claude is busy, or when you come back the next day. At most once every 3 hours per project, and after 4 times for one step he leaves you alone. To stop him, open the row and choose "Pop-ups: on" so it changes to "Pop-ups: off". He needs the full-screen view and a window at least 100 columns wide; in a smaller one the row speaks for him.
 - **Several terminals?** Terminals in the same project share one step. Each project has its own.
 - **No row?** It needs a README, a package file or an `index.html` in the folder; type `/step` to open it anyway. Still nothing? Update Claude Code (this was tested on 2.1.358), or type `/next` and do it in the chat.
 
