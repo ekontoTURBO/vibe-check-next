@@ -2,6 +2,8 @@
 // each change is one line added to, or replaced in, the person's own file.
 import type { Step } from '../types'
 
+export type Said = { who: string; what: string }[]
+
 export type Change = {
   built: string
   audience: string
@@ -9,7 +11,7 @@ export type Change = {
   rungReason: string
   outcome: 'done' | 'not done' | 'skipped' | 'none'
   outcomeNote: string
-  said: { who: string; what: string }[]
+  said: Said
   step: Step
 }
 
@@ -73,13 +75,24 @@ export function openStep(notes: string): Step | null {
 
 export const sameStep = (a: Step | null, b: Step | null) => JSON.stringify(a) === JSON.stringify(b)
 
+/** Adds what people said, leaving out what the notes already hold. */
+export const addSaid = (notes: string, said: Said, today: string) =>
+  addLines(
+    notes,
+    SAID,
+    said
+      .map(({ who, what }) => ({ who: clean(who), what: clean(what) }))
+      .filter(({ what }) => !notes.includes(what))
+      .map(({ who, what }) => `- ${today}, ${who}: ${what}`),
+  )
+
 export function applyChange(current: string | null, change: Change, today: string): string {
   let notes = (current ?? EMPTY).replace(/\r\n/g, '\n')
   const before = openStep(notes)
   notes = setField(notes, 'Rung', change.rung ? `${change.rung}, ${clean(change.rungReason)}` : '')
   notes = setField(notes, 'For', clean(change.audience))
   notes = setField(notes, 'Built', clean(change.built))
-  notes = addLines(notes, SAID, change.said.map(({ who, what }) => `- ${today}, ${clean(who)}: ${clean(what)}`))
+  notes = addSaid(notes, change.said, today)
   if (before && change.outcome !== 'none') {
     notes = addLines(notes, PAST, [`- ${today}: ${before.text} ${change.outcome}. ${clean(change.outcomeNote)}`.trim()])
   }

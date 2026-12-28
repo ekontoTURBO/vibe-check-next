@@ -24,6 +24,7 @@ declare module 'claude-code' {
       phase: Shaped<Phase>
       talk: Shaped<Exchange[]>
       note: Shaped<string>
+      isOpen: Shaped<boolean>
       isHidden: Shaped<boolean>
     }
   }

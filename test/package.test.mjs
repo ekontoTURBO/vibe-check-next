@@ -46,12 +46,29 @@ test('the skill runs nothing when it loads', () => {
   assert.ok(body.split('\n').length < 200);
 });
 
-test('no hooks, servers or programs are shipped outside test/', () => {
+test('the row in ambient/ is the only program shipped, and only Claude Code loads it', () => {
   const shipped = tracked.filter((file) => !file.startsWith('test/'));
-  assert.deepEqual(shipped.filter((file) => /\.(m?js|ts|py|sh|ps1|cmd|bat|exe)$|hooks|mcp/i.test(file)), []);
+  assert.deepEqual(shipped.filter((file) => /\.(m?js|tsx?|py|sh|ps1|cmd|bat|exe)$|hooks|mcp/i.test(file)).sort(), [
+    'ambient/coach.ts', 'ambient/hooks.json', 'ambient/journey.ts', 'ambient/register.tsx', 'types/index.d.ts',
+  ]);
+  assert.deepEqual(json('ambient/hooks.json'), { modules: ['./register.tsx'] });
+  assert.equal(json(manifests[0]).hooks, './ambient/hooks.json');
   for (const path of manifests) {
-    for (const key of ['hooks', 'mcpServers', 'lspServers', 'agents', 'commands']) assert.ok(!(key in json(path)), `${path}: ${key}`);
+    for (const key of ['mcpServers', 'lspServers', 'agents', 'commands']) assert.ok(!(key in json(path)), `${path}: ${key}`);
   }
+  for (const path of manifests.slice(1)) assert.ok(!('hooks' in json(path)), path);
+});
+
+test('the row cannot use the network, run programs, delete files or read the conversation', () => {
+  const code = ['coach.ts', 'journey.ts', 'register.tsx'].map((file) => read(`ambient/${file}`)).join('\n');
+  const used = new Set([...code.matchAll(/\$\.([a-z]+\.[a-zA-Z]+)/g)].map(([, call]) => call));
+  assert.deepEqual([...used].sort(), [
+    'clock.every', 'clock.now', 'command.register', 'fs.exists', 'fs.read', 'fs.stat', 'fs.write', 'model.complete',
+    'plugin.root', 'store.get', 'store.set', 'ui.copy', 'ui.focus', 'ui.resolve', 'ui.toast',
+  ]);
+  assert.deepEqual([...new Set([...code.matchAll(/fs\.write\(at\((\w+)\)/g)].map(([, file]) => file))].sort(), ['IGNORE', 'NOTES']);
+  assert.equal([...code.matchAll(/fs\.write\(/g)].length, [...code.matchAll(/fs\.write\(at\(/g)].length);
+  assert.doesNotMatch(code, /\bfetch\b|\beval\b|\bimport\(|\.env\b/);
 });
 
 test('README install commands match the manifests', () => {

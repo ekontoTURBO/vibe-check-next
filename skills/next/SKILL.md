@@ -97,7 +97,7 @@ Keep everything in `.vibe-check/` in the current folder. Write only these two fi
 1. `.vibe-check/.gitignore`, containing one line: `*`. It keeps what people said out of public repos, so make sure it exists and holds the `*` **before every save** of the notes, also when the notes are already there.
 2. `.vibe-check/journey.md`, in this shape:
 
-```markdown
+````markdown
 # First user journey
 
 - Built: <one sentence>
@@ -106,7 +106,11 @@ Keep everything in `.vibe-check/` in the current folder. Write only these two fi
 
 ## Open step
 
-<date>: <the step, and what counts as done>
+<date>: <the step>. Done when: <what counts as done>
+
+```
+<the message to copy, if there is one>
+```
 
 ## What people said
 
@@ -115,7 +119,7 @@ Keep everything in `.vibe-check/` in the current folder. Write only these two fi
 ## Past steps
 
 - <date>: <step>: done, not done or skipped. <what happened>
-```
+````
 
 Rules:
 

@@ -37,18 +37,24 @@ const band = (props = {}) => ({
   plugin: 'vibe-check', component: 'AbovePrompt' as const, requestId: 'band',
   props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 6, bodyColumns: 100, ...props },
 })
-const PANE = {
-  plugin: 'vibe-check', component: 'Pane' as const, requestId: 'vibe-check',
-  props: { title: 'Vibe Check', isFocused: true, bodyColumns: 60, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 20 }, view: {} },
+const opened = band()
+/** Opens the row the way a person does. */
+async function openRow($: any, surface = 'terminal') {
+  const ui = await $.ui.mount({ ...opened, surface })
+  await ui.press({ key: 'open' })
+  return ui
 }
 
 /** Stands for the computer beneath the add-on: files, saved values, the model and the clipboard. */
-function world(on: any, files: Record<string, string>, replies: unknown[] = [], store: Record<string, unknown> = {}, whileThinking?: (files: Record<string, string>, bump: (path: string) => void) => void) {
+function world(on: any, files: Record<string, string>, replies: unknown[] = [], store: Record<string, unknown> = {}, whileThinking?: (files: Record<string, string>, bump: (path: string) => void) => unknown, slow = 0) {
+  store = { ...store }
   const versions: Record<string, number> = {}
-  const seen = { prompts: [] as any[], copied: [] as string[], opened: 0, files, store, bump: (path: string) => { versions[path] = (versions[path] ?? 1) + 1 } }
+  const seen = { prompts: [] as any[], copied: [] as string[], files, store, bump: (path: string) => { versions[path] = (versions[path] ?? 1) + 1 } }
   const norm = (path: string) => path.replaceAll('\\', '/').replace(/^.*?\/work\//, '')
-  mock.clock(on, { now: Date.UTC(2026, 11, 28, 12) })
-  mock.store(on, store)
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 28, 12) })
+  on('store.get', (_: any, e: any) => ({ value: store[e.key] }))
+  on('store.set', (_: any, e: any) => { store[e.key] = e.value; return { value: undefined } })
+  on('ui.focus', { plugin: '*' }, () => ({}))
   on('fs.exists', (_: any, e: any) => ({ value: norm(e.path) in files }))
   on('fs.read', (_: any, e: any) => ({ value: norm(e.path).endsWith('SKILL.md') ? '---\nname: next\n---\nRULES' : files[norm(e.path)] }))
   on('fs.stat', (_: any, e: any) => ({ value: { kind: 'file', size: 1, mtimeMs: versions[norm(e.path)] ?? 1, isLink: false, version: versions[norm(e.path)] ?? 1 } }))
@@ -59,19 +65,18 @@ function world(on: any, files: Record<string, string>, replies: unknown[] = [], 
     seen.bump(path)
     return { value: { isSet: true, version: versions[path] } }
   })
-  on('model.complete', (_: any, e: any) => {
+  on('model.complete', async (_: any, e: any) => {
+    if (slow) await clock.sleep(slow)
     seen.prompts.push(e)
     whileThinking?.(files, seen.bump)
     const reply = replies.shift()
     return { value: reply === undefined ? { isAnswered: false, reason: 'aborted' } : { isAnswered: true, text: JSON.stringify(reply) } }
   })
   on('ui.copy', (_: any, e: any) => { seen.copied.push(e.text); return { value: { isCopied: true } } })
-  on('ui.open', () => { seen.opened += 1; return { value: { isPlaced: true } } })
-  on('ui.close', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
   on('command.register', () => ({ value: { command: 'step' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  return seen
+  return { ...seen, clock }
 }
 const begin = ($: any) => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 const mine = { 'step:/work': JSON.stringify(STEP) }
@@ -83,10 +88,11 @@ test('the step shows above the prompt on every surface', async ($, on) => {
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...band(), surface })
     expect(await allText(ui)).toContain('Ask one friend')
+    await ui.press({ key: 'open' })
+    expect(await allText(ui)).toContain(STEP.message)
+    await ui.press({ key: 'close' })
+    expect(await allText(ui)).not.toContain(STEP.message)
     await ui.unmount()
-    const pane = await $.ui.mount({ ...PANE, surface })
-    expect(await allText(pane)).toContain(STEP.message)
-    await pane.unmount()
   }
 })
 
@@ -106,7 +112,7 @@ test('a step that came with the project is never shown as ours', async ($, on) =
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
   expect(await allText(ui)).not.toContain('curl')
   await ui.unmount()
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const pane = await openRow($)
   expect(await allText(pane)).toContain('Is that yours?')
   expect(await pane.find({ type: 'Button', key: 'copy' })).toBeUndefined()
   await pane.press({ key: 'mine' })
@@ -125,8 +131,7 @@ test('nothing shows where there is no project', async ($, on) => {
 test('first time: asks, then saves a step', async ($, on) => {
   const w = world(on, { 'README.md': '# RepBuddy' }, [{ ...NEXT, step: '', message: '', doneWhen: '', question: 'Who is it for?' }, { ...NEXT, outcome: 'none', said: [] }])
   await begin($)
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await pane.press({ key: 'start' })
+  const pane = await openRow($)
   expect(await allText(pane)).toContain('Who is it for?')
   expect(NOTES in w.files).toBe(false)
   await pane.input({ key: 'reply', text: 'people who train at home' })
@@ -140,7 +145,7 @@ test('first time: asks, then saves a step', async ($, on) => {
 test('copy, answer, next step; old notes stay and contact details do not', async ($, on) => {
   const w = world(on, { [NOTES]: SAVED, [IGNORE]: '*\n' }, [NEXT], mine)
   await begin($)
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const pane = await openRow($)
   await pane.press({ key: 'copy' })
   expect(w.copied).toEqual([STEP.message])
   await pane.input({ key: 'reply', text: 'they answered' })
@@ -151,20 +156,91 @@ test('copy, answer, next step; old notes stay and contact details do not', async
   await pane.unmount()
 })
 
-test('two terminals: the second answer never overwrites the first', async ($, on) => {
+test('two terminals: neither answer is lost', async ($, on) => {
   const other = SAVED.replace(STEP.text, 'A step from the other terminal.')
-  const w = world(on, { [NOTES]: SAVED, [IGNORE]: '*\n' }, [NEXT], mine, (files, bump) => { files[NOTES] = other; bump(NOTES) })
+  let isFirst = true
+  const w = world(on, { [NOTES]: SAVED, [IGNORE]: '*\n' }, [NEXT, { ...NEXT, outcome: 'none' }], mine, (files, bump) => {
+    if (isFirst) { files[NOTES] = other; bump(NOTES) }
+    isFirst = false
+  })
   await begin($)
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await pane.press({ key: 'sent' })
-  expect(w.files[NOTES]).toBe(other)
+  const pane = await openRow($)
+  await pane.input({ key: 'reply', text: 'they answered' })
+  expect(w.prompts).toHaveLength(2)
+  expect(w.prompts[1].prompt).toContain('A step from the other terminal.')
+  expect(w.prompts[1].prompt).toContain('they answered')
+  expect(w.files[NOTES]).toContain('i spend ages picking')
+  expect(openStep(w.files[NOTES]!)?.text).toBe(NEXT.step)
   await pane.unmount()
+})
+
+test('what someone said is kept even when a question comes first', async ($, on) => {
+  const said = [{ who: 'a colleague', what: 'would never use an app for this' }]
+  const w = world(on, { [NOTES]: SAVED, [IGNORE]: '*\n' }, [{ ...NEXT, question: 'Did you send it?', said }, { ...NEXT, said }], mine)
+  await begin($)
+  const pane = await openRow($)
+  await pane.input({ key: 'reply', text: 'a colleague would never use it' })
+  expect(await allText(pane)).toContain('Did you send it?')
+  expect(w.files[NOTES]).toContain('would never use an app')
+  expect(openStep(w.files[NOTES]!)?.text).toBe(STEP.text)
+  await pane.input({ key: 'reply', text: 'yes' })
+  expect(w.files[NOTES]!.split('would never use an app')).toHaveLength(2)
+  expect(openStep(w.files[NOTES]!)?.text).toBe(NEXT.step)
+  await pane.unmount()
+})
+
+test('a slow answer does not hold up the button press', async ($, on) => {
+  const w = world(on, { [NOTES]: SAVED, [IGNORE]: '*\n' }, [NEXT], mine, undefined, 40_000)
+  await begin($)
+  const pane = await openRow($)
+  await pane.press({ key: 'sent' })
+  expect(await allText(pane)).toContain('you can keep coding')
+  await w.clock.advance(41_000)
+  expect(await allText(pane)).toContain(NEXT.step)
+  await pane.unmount()
+})
+
+test('gives up politely when the notes keep changing, and keeps the answer', async ($, on) => {
+  let count = 0
+  const w = world(on, { [NOTES]: SAVED, [IGNORE]: '*\n' }, [NEXT, NEXT, NEXT, NEXT], mine, (files, bump) => {
+    if (count < 3) { files[NOTES] = SAVED.replace(STEP.text, `Step ${count += 1}.`); bump(NOTES) }
+  })
+  await begin($)
+  const pane = await openRow($)
+  await pane.input({ key: 'reply', text: 'they answered' })
+  expect(await allText(pane)).toContain('Your answer is kept here')
+  await pane.press({ key: 'retry' })
+  expect(w.prompts[3].prompt).toContain('they answered')
+  expect(w.files[NOTES]).toContain('i spend ages picking')
+  await pane.unmount()
+})
+
+test('a step recorded by another terminal a moment later is recognised', async ($, on) => {
+  const w = world(on, { [NOTES]: SAVED })
+  await begin($)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  expect(await allText(ui)).toContain('found saved notes')
+  w.store['step:/work'] = JSON.stringify(STEP)
+  await w.clock.advance(5000)
+  expect(await allText(ui)).toContain('Ask one friend')
+  await ui.unmount()
+})
+
+test('hide removes the row and /step brings it back', async ($, on) => {
+  world(on, { [NOTES]: SAVED }, [], mine)
+  await begin($)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  await ui.press({ key: 'hide' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await $.command.run({ command: 'step', args: '' } as any)
+  expect(await allText(ui)).toContain(STEP.message)
+  await ui.unmount()
 })
 
 test('no answer from the model leaves the notes alone', async ($, on) => {
   const w = world(on, { [NOTES]: SAVED }, [], mine)
   await begin($)
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const pane = await openRow($)
   await pane.press({ key: 'not-done' })
   expect(await allText(pane)).toContain('Your notes are unchanged')
   expect(w.files[NOTES]).toBe(SAVED)
@@ -174,7 +250,7 @@ test('no answer from the model leaves the notes alone', async ($, on) => {
 test('warns when git may already hold the notes', async ($, on) => {
   world(on, { [NOTES]: SAVED }, [NEXT], mine)
   await begin($)
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const pane = await openRow($)
   await pane.press({ key: 'sent' })
   expect(await allText(pane)).toContain('git rm -r --cached .vibe-check')
   await pane.unmount()

@@ -4,6 +4,27 @@
 
 For people who can build with AI and have never sold anything. It lives inside the coding agent you already use. It gives you one small step, with the message already written, then asks how it went before giving you another.
 
+In Claude Code it is one quiet row above the prompt. You keep coding, and your chat stays about your code:
+
+```
+While Claude works  Ask a friend who trains at home how they picked…  [ Open ]  Hide
+```
+
+Open it when you have a minute. It answers right there, in the background:
+
+```
+Today  Ask a friend who trains at home how they picked their last workout.
+╭───────────────────────────────────────────────────────────────────────╮
+│ Hey, random question: last time you trained at home, how did you      │
+│ decide what to do?                                                    │
+╰───────────────────────────────────────────────────────────────────────╯
+[ Copy message ]  Done when: the message is sent.
+How did it go? They said…
+[ Sent, no reply yet ] [ Didn't do it ] [ Different step ] [ Close ]
+```
+
+In Codex and Antigravity, or if you prefer to chat, it is one command:
+
 ```
 you    /next
 
@@ -40,7 +61,12 @@ Start Claude Code in your terminal and type these, one at a time:
 /plugin install vibe-check@vibe-check
 ```
 
-Then start Claude Code in the folder that holds your app's files and type `/next`. If it is not there yet, run `/reload-plugins`. If another add-on already uses that name, type `/vibe-check:next`.
+Then start Claude Code in the folder that holds your app's files. The row appears above the prompt.
+
+- **Use it with the keyboard:** press `ctrl+x`, then `tab`. Move with `tab`, press with `enter`, go back to your code with `esc`.
+- **Hide it:** choose Hide. Type `/step` to bring it back.
+- **Several terminals?** Terminals in the same project share one step. Each project has its own.
+- **No row?** Update Claude Code (this was tested on 2.1.358), or type `/next` and do it in the chat.
 
 Using VS Code or the desktop app? Plugins are shared on the same computer, so installing it once in the terminal is enough. In VS Code you can also type `/plugins`, add `ekontoTURBO/vibe-check-next` under Marketplaces and install `vibe-check`.
 
@@ -70,7 +96,7 @@ In all three you can also just ask: "how do I get my first user?"
 ## Good to know
 
 - **Open your agent in your project's main folder.** That is where your notes are kept.
-- **Come back with the same command.** It remembers the step you were on.
+- **Come back any time.** It remembers the step you were on.
 - **You send the messages, not the agent.** You copy the text and send it yourself.
 - **It is told not to help with spam** or made-up user numbers.
 - **It speaks your language.** Write in Polish, get Polish back.
@@ -79,9 +105,14 @@ In all three you can also just ask: "how do I get my first user?"
 
 Your notes are one readable file, `.vibe-check/journey.md`, in your project. You can edit or delete it whenever you like. The folder tells git to ignore it, which keeps what people told you out of your repo. If you zip or upload your whole project some other way, leave `.vibe-check` out. Your agent is told not to write down surnames, emails, phone numbers and usernames.
 
-We collect nothing. There is no server, no tracking and no background program: the only part your agent follows is [one text file of instructions](skills/next/SKILL.md). Your coding agent reads your project and your notes the way it always does, so your AI provider's own privacy terms still apply.
+We collect nothing. There is no server and no tracking. There are two parts, both short enough to read:
 
-Your agent may ask before it saves the notes. That is its normal safety question. Pick the one-time yes: "allow all edits this session" covers your other files too.
+- [One text file of instructions](skills/next/SKILL.md), used in all three tools.
+- [A small program](ambient/register.tsx) that draws the row in Claude Code. When you press Start or answer, it sends your README, your package file (such as `package.json`), your `index.html` if there is one, your notes and your answer to Claude through your own Claude Code login, and that counts towards your normal usage. It does not read your chat, your other code or `.env` files, and the only project files it writes are the notes and the file that hides them from git.
+
+Your AI provider's own privacy terms still apply.
+
+In the chat, your agent may ask before it saves the notes. That is its normal safety question. Pick the one-time yes: "allow all edits this session" covers your other files too.
 
 ## Uninstall
 
@@ -97,10 +128,11 @@ Your notes stay in your project until you delete the `.vibe-check` folder.
 
 The most useful thing you can tell us is what happened after you got a step: did you do it, and if not, why? Open an issue, and leave out the names of the people you talked to.
 
-To change the skill, edit `skills/next/SKILL.md`, then:
+To change the advice, edit `skills/next/SKILL.md`. To change the row, edit `ambient/`. Then:
 
 ```
 npm test            # quick checks, free, needs Node 22 or newer
+npm run test:row    # presses every button of the row, free, needs Claude Code
 npm run test:live   # plays real conversations in Claude Code, uses your tokens
 ```
 
