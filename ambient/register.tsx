@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Mood, Phase, Pop, Step, View } from '../types'
 import { parseReply, request, rules, SCHEMA } from './coach'
 import { bigGlitch, drawPixels, smallGlitch } from './glitch'
-import { addSaid, applyChange, openDate, openStep, rungOf, sameStep } from './journey'
+import { addSaid, applyChange, hidesAll, openDate, openStep, rungOf, sameStep } from './journey'
 import type { Change, Said } from './journey'
 import { asNudged, BUSY_FOR, nudge, SHOW_FOR } from './nudge'
 import type { Moment } from './nudge'
@@ -76,9 +76,8 @@ async function refresh($: Engine, isForced = false) {
     const step = openStep(text)
     const trusted = await $.store.get(trustKey())
     // Notes can arrive with a downloaded project, so nothing from notes that were not written here is shown or used as ours.
-    if (step === null) next = trusted ? { kind: 'between' } : { kind: 'unknown', step }
-    else if (trusted === JSON.stringify(step)) next = { kind: 'step', step, date: openDate(text), savedAt: version }
-    else next = { kind: 'unknown', step }
+    if (trusted !== JSON.stringify(step)) next = { kind: 'unknown', step }
+    else next = step ? { kind: 'step', step, date: openDate(text), savedAt: version } : { kind: 'between' }
   } else if (await $.store.get(offKey())) {
     next = { kind: 'off' }
   } else {
@@ -137,7 +136,7 @@ async function projectFacts($: Engine) {
 
 async function hideFromGit($: Engine, hadNotes: boolean) {
   const current = await readOr($, IGNORE)
-  if (current?.split(/\r?\n/).some(line => line.trim() === '*')) return ''
+  if (hidesAll(current)) return ''
   await $.fs.write(at(IGNORE), current ? `${current.trimEnd()}\n*\n` : '*\n')
   return hadNotes ? GIT_WARNING : ''
 }
