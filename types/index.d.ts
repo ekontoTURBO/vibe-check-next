@@ -6,7 +6,7 @@ export type View =
   | { kind: 'off' }
   | { kind: 'new' }
   | { kind: 'unknown'; step: Step | null }
-  | { kind: 'step'; step: Step; date: string; savedAt: number }
+  | { kind: 'step'; step: Step; date: string; savedAt: number; isSent: boolean }
   | { kind: 'between' }
 
 export type Phase =
@@ -19,6 +19,9 @@ export type Mood = 'idle' | 'happy' | 'sad' | 'win' | 'load'
 
 /** Glitch standing up on his own, with something to say, until a moment in time. */
 export type Pop = { mood: Mood; text: string; until: number }
+
+/** Where the connection to the person's phone stands. */
+export type Phone = { kind: 'off' | 'working' | 'waiting' | 'on' | 'ended'; trouble: string }
 
 export type Exchange = { question: string; answer: string }
 
@@ -34,6 +37,7 @@ declare module 'claude-code' {
       isMuted: Shaped<boolean>
       isOpen: Shaped<boolean>
       isHidden: Shaped<boolean>
+      phone: Shaped<Phone>
     }
   }
 }

@@ -22,7 +22,7 @@ If the user's message already answers a question below, do not ask it again.
 
 ## First time
 
-1. Read just enough to know what was built: the README, the package manifest, and at most five source files that show what a user sees. Do not run the project.
+1. Read just enough to know what was built: the README, the package manifest, and at most five source files that show what a user sees. Do not run the project. Then see **Know where they stand**.
 2. Say what it is in one plain sentence. Make it a statement, not a question.
 3. Ask "Who is it for, and do you know anyone like that?" unless they already told you both. Then stop and wait. If they say "everyone" or "I don't know", suggest one specific kind of person they could reach this week and ask if that fits.
 4. If the project is empty or you cannot tell what it does, ask "What did you build, and who is it for?" and wait.
@@ -42,6 +42,15 @@ If the user's message already answers a question below, do not ask it again.
    - **Wants to skip:** fine. Save it as skipped and give a different step.
 5. If the answer is vague ("they liked it"), ask one follow-up: what did the person do or say, exactly? Compliments are not evidence. What people did, paid for or complained about is.
 6. If they talk about something else, help with that and leave the step open. Do not ask about it again until they want a step.
+
+## Know where they stand
+
+Before you pick a step, find out what is already true. A step that finds out something they already know is the worst step you can give.
+
+- Read the project's own status documents: files in the main folder or `docs/` named like STATUS, METRICS, PROGRESS, GOAL, ROADMAP, TODO, NOTES or CHANGELOG. At most six, the most recently changed first. Skip any that hold data about single customers.
+- Keep the facts that matter for finding users under **Status** in the notes, each with the file it is from and its date.
+- If a fact your step depends on is missing, contradicts another one, or is older than two weeks, ask one short question that shows what you know: "Your notes say six cafés pay. Still right?" One such question, then give the step.
+- If the status shows they already did, watched or learned what a step is for, that step is behind them. Go on from there.
 
 ## The ladder
 
@@ -103,6 +112,14 @@ Keep everything in `.vibe-check/` in the current folder. Write only these two fi
 - Built: <one sentence>
 - For: <one kind of person>
 - Rung: <1-6, the last one finished>, <short reason>
+- Users: <how many really use it, only if known>
+- Paying: <how many pay, only if known>
+
+## Status
+
+Checked <date>.
+
+- <one fact> (<file or "you">, <its date>)
 
 ## Open step
 
@@ -123,7 +140,7 @@ Keep everything in `.vibe-check/` in the current folder. Write only these two fi
 
 Rules:
 
-- Write only what the user told you. Never fill gaps with guesses.
+- Write only what the user told you or their own files say. Never fill gaps with guesses.
 - Describe people ("a friend who trains at home"). Leave out surnames, emails, phone numbers and usernames, even if the user gives them or they are inside a quote. Leave out health, money and family details unless the product is about them.
 - Save an answer as soon as you get it, before you write the next step. Keep only one open step.
 - Keep old entries. If the user edited the file, their version of the facts wins. If it is damaged, rebuild it from what is readable and ask about the rest.

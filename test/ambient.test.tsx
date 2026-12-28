@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { parseReply, request } from '../ambient/coach'
 import { bigGlitch, smallGlitch, toRuns } from '../ambient/glitch'
+import { unseal, seal } from '../ambient/link'
 import { applyChange, openStep, withoutContacts, hidesAll } from '../ambient/journey'
 import { nudge } from '../ambient/nudge'
 
@@ -32,7 +33,7 @@ ${STEP.message}
 `
 const NEXT = {
   say: 'Good, that counts.', question: '', built: 'RepBuddy', audience: 'people who train at home', rung: 2, rungReason: 'talked to one',
-  outcome: 'done', outcomeNote: 'They answered.', said: [{ who: 'a friend', what: '"i spend ages picking" mail me at tom@example.com' }],
+  outcome: 'done', outcomeNote: 'They answered.', status: [], users: -1, paying: -1, said: [{ who: 'a friend', what: '"i spend ages picking" mail me at tom@example.com' }],
   step: 'Ask the same friend to try it.', message: 'Want to try something?', doneWhen: 'the message is sent',
 }
 const band = (props = {}) => ({
@@ -62,6 +63,7 @@ function world(on: any, files: Record<string, string>, replies: unknown[] = [], 
     kept[e.key] = (kept[e.key] ?? 0) + 1
     return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: kept[e.key] } }
   })
+  on('store.delete', (_: any, e: any) => { delete store[e.key]; return { value: undefined } })
   on('session.state', (_: any, e: any) => ({ status: e.status }))
   on('ui.focus', { plugin: '*' }, () => ({}))
   on('fs.exists', (_: any, e: any) => ({ value: norm(e.path) in files }))
@@ -493,4 +495,52 @@ test('odd notes and replies are handled', () => {
   expect(notes).toContain('just some text')
   expect(notes.match(/^## Past steps$/gm) ?? []).toHaveLength(0)
   expect(openStep(notes)?.text).toContain('One.')
+})
+
+/** Our server, as far as one box goes. */
+function server(on: any) {
+  const box = { version: 0, sealed: '', address: '', isDown: false, calls: 0 }
+  on('http.fetch', (_: any, e: any) => {
+    box.calls += 1
+    if (box.isDown) throw new Error('offline')
+    const { method, headers, body } = e.init
+    const answer = (status: number, value: unknown) => ({ value: { status, ok: status === 200, headers: {}, text: JSON.stringify(value) } })
+    box.address = headers['x-box']
+    if (method === 'DELETE') { box.version = 0; return answer(200, {}) }
+    if (method === 'GET') return box.version ? answer(200, { version: String(box.version), sealed: box.sealed }) : answer(404, {})
+    if (headers['x-replaces'] !== String(box.version)) return answer(409, {})
+    box.version += 1
+    box.sealed = body
+    return answer(200, { version: String(box.version) })
+  })
+  return box
+}
+const PANE = { plugin: 'vibe-check', component: 'Pane' as const, requestId: 'vibe-check-phone', props: { placement: 'dock' } }
+
+test('a phone connects, answers, and disconnects', async ($, on) => {
+  const { files, store, clock } = world(on, { 'README.md': 'RepBuddy', [NOTES]: SAVED, [IGNORE]: '*' }, [], mine)
+  const box = server(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await $.session.start({ cwd: '/work', isInteractive: true } as any)
+  expect(box.calls).toBe(0)
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(await allText(pane)).toContain('locked on this computer')
+  expect(box.calls).toBe(0)
+  await pane.press({ key: 'code' })
+  const link = Object.entries(store).find(([key]) => key.startsWith('link:'))![1] as any
+  expect(unseal(box.sealed, link.code)).toEqual({ name: 'work', notes: SAVED, isPhoneHere: false })
+  expect(await allText(pane)).toContain('scan this')
+
+  const changed = applyChange(SAVED, { ...NEXT, outcome: 'done', step: { text: 'From the phone', done: '', message: '' } } as any, '2026-12-28')
+  box.sealed = seal({ name: 'work', notes: changed, isPhoneHere: true }, link.code, new Uint8Array(24))
+  box.version += 1
+  await clock.advance(24_000)
+  expect(files[NOTES]).toBe(changed)
+  expect(await allText(pane)).toContain('is connected')
+  const row = await $.ui.mount({ ...opened, surface: 'terminal' })
+  expect(await allText(row)).toContain('From the phone')
+
+  await pane.press({ key: 'bye' })
+  expect(box.version).toBe(0)
+  expect(Object.keys(store).some(key => key.startsWith('link:') && store[key])).toBe(false)
 })
